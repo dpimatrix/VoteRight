@@ -142,6 +142,25 @@ preferred consolidating onto it.
 **Vercel/Neon are paused, not deleted** — kept as a rollback path. The section below
 is retained as history/reference for that setup, not the active posture.
 
+### Deploying the 2026-11-28 audit fixes (migrations 114-121)
+
+Read `docs/AUDIT-2026-11-28.md` section 2 first. The short version: build, then
+**stop the app, run `node db/migrate.mjs up`, start the app** (migration 120 moves
+visitor sessions to a new table, and the old build cannot find them afterwards).
+Then set your admin password at first sign-in, re-save the Stripe keys in
+`/admin/payments` so they are stored encrypted, and add the `charge.refunded` and
+`charge.dispute.created` events to the Stripe webhook.
+
+Standing rules that changed with that audit:
+
+- Migrations are a deploy step only. The weekly ingest job no longer applies them;
+  it stops and shows a failed `migrations-pending` tile if any are waiting.
+- `ADMIN_SESSION_SECRET` is now also the root of the keys that encrypt admin
+  authenticator seeds and Stripe secrets in the database. Do not rotate it
+  casually: afterwards those must be entered again. Keep a copy off the server.
+- New optional settings in `app/.env.production`: `BACKUP_AGE_RECIPIENT` (backup
+  encryption) and `MAX_UPLOAD_MB`. Never set `ALLOW_DEV_ADMIN` on a server.
+
 ### After every deploy: run the smoke test
 
 ```bash
