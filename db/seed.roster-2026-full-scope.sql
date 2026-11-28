@@ -24,43 +24,43 @@
 INSERT INTO citations (id, url, archive_url, title, publisher, published_at) VALUES
  ('00000000-0000-4000-8000-000000001904',
   'https://elections.maryland.gov/elections/2026/primary_results/gen_results_2026_by_county_16.html',
-  'https://web.archive.org/web/2026/https://elections.maryland.gov/elections/2026/primary_results/gen_results_2026_by_county_16.html',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   '2026 Gubernatorial Primary results — Montgomery County, full county races (unofficial as of 2026-07-21)', 'Maryland State Board of Elections', '2026-07-17'),
  ('00000000-0000-4000-8000-000000001905',
   'https://www.thebanner.com/voter-guide/2026/montgomery-county/montgomery-county-council-district-3-T4ZDBJIT6RCNJMYRRXTXBSVC24/',
-  'https://web.archive.org/web/2026/https://www.thebanner.com/voter-guide/2026/montgomery-county/montgomery-county-council-district-3-T4ZDBJIT6RCNJMYRRXTXBSVC24/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Montgomery County Council District 3: 2026 Maryland Voter Guide (Katz term-limited)', 'The Baltimore Banner', '2026-06-01'),
  ('00000000-0000-4000-8000-000000001906',
   'https://bethesdamagazine.com/2026/06/24/montgomery-county-sheriff-primary-election-milam-leads/',
-  'https://web.archive.org/web/2026/https://bethesdamagazine.com/2026/06/24/montgomery-county-sheriff-primary-election-milam-leads/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Milam holds substantial lead in Democratic primary for Montgomery County sheriff (incumbent Uy)', 'Bethesda Magazine', '2026-06-24'),
  ('00000000-0000-4000-8000-000000001907',
   'https://www.nbcwashington.com/decision-2026/will-milam-to-be-new-montgomery-county-sheriff/4121730/',
-  'https://web.archive.org/web/2026/https://www.nbcwashington.com/decision-2026/will-milam-to-be-new-montgomery-county-sheriff/4121730/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Will Milam to be new Montgomery County sheriff — no Republican filed, general uncontested', 'NBC4 Washington', '2026-06-25'),
  ('00000000-0000-4000-8000-000000001908',
   'https://www.thebanner.com/voter-guide/2026/montgomery-county/montgomery-county-register-of-wills-HDD5XULPIRBZPE5U4PXI447VGY/',
-  'https://web.archive.org/web/2026/https://www.thebanner.com/voter-guide/2026/montgomery-county/montgomery-county-register-of-wills-HDD5XULPIRBZPE5U4PXI447VGY/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Montgomery County Register of Wills: 2026 Maryland Voter Guide (incumbent Dollahite appointed Dec 2025)', 'The Baltimore Banner', '2026-06-01'),
  ('00000000-0000-4000-8000-000000001909',
   'https://www.thebanner.com/politics-power/local-government/montgomery-circuit-court-judge-election-YXSCQVIYBRGAZABULDSIXZDFBQ/',
-  'https://web.archive.org/web/2026/https://www.thebanner.com/politics-power/local-government/montgomery-circuit-court-judge-election-YXSCQVIYBRGAZABULDSIXZDFBQ/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   '4 judges and a 5-time challenger running for Montgomery County Circuit Court', 'The Baltimore Banner', '2026-05-20'),
  ('00000000-0000-4000-8000-000000001910',
   'https://governor.maryland.gov/news/press-releases/governor-moore-announces-appointments-montgomery-county-circuit-court-baltimore-county-circuit-court',
-  'https://web.archive.org/web/2026/https://governor.maryland.gov/news/press-releases/governor-moore-announces-appointments-montgomery-county-circuit-court-baltimore-county-circuit-court',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Governor Moore Announces Appointments to Montgomery County Circuit Court (Del Pino, Jan 2026)', 'Office of Governor Wes Moore', '2026-01-15'),
  ('00000000-0000-4000-8000-000000001911',
   'https://ballotpedia.org/Sharon_V._Burrell',
-  'https://web.archive.org/web/2026/https://ballotpedia.org/Sharon_V._Burrell',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Sharon V. Burrell — appointed by Gov. O''Malley, assumed office 2008-10-21', 'Ballotpedia', '2026-01-01'),
  ('00000000-0000-4000-8000-000000001912',
   'https://bethesdamagazine.com/2026/02/25/moco-school-board-candidates/',
-  'https://web.archive.org/web/2026/https://bethesdamagazine.com/2026/02/25/moco-school-board-candidates/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   '12 candidates vying for seats on MoCo school board in June primary (districts up: 1, 3, 5, At-Large)', 'Bethesda Magazine', '2026-02-25'),
  ('00000000-0000-4000-8000-000000001913',
   'https://x.com/PotomacPeck/status/1993042296896364970',
-  'https://web.archive.org/web/2026/https://x.com/PotomacPeck/status/1993042296896364970',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Sally McCarthy files for open District 3 seat as Julie Yang (District 3 incumbent) runs for County Council District 1 instead', 'Bethesda Magazine (via Lou Peck)', '2026-01-01');
 
 -- ── New offices: Board of Education Districts (At-Large already existed) ───

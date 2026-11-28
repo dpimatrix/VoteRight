@@ -6,10 +6,11 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { currentUserId } from "@/lib/anon";
 import { logPendingSeatViews } from "@/lib/coverage";
 import { lastVerifiedAt } from "@/lib/debates";
-import { langFrom, t } from "@/lib/i18n";
+import { langFrom, t, tf } from "@/lib/i18n";
 import {
   ballotForJurisdiction,
-  CURRENT_CYCLE_YEAR,
+  currentCycleYear,
+  cycleElectionHasPassed,
   filterToOwnDistricts,
   hasUnnarrowedDistrictSeats,
   listBrowsableJurisdictions,
@@ -30,6 +31,13 @@ const SUB_GROUP_LABELS: Record<(typeof SUB_GROUP_LEVELS)[number], { en: string; 
   school_board: { en: "School board", es: "Junta escolar" },
   judicial: { en: "Judicial", es: "Judicial" },
 };
+
+/** "On your ballot in 2028" before election day; "Election held in 2026"
+    during the results period after it (audit M13: the year was typed into the
+    translation string and never changed). */
+function onBallotText(d: ReturnType<typeof t>): string {
+  return tf(cycleElectionHasPassed() ? d.on_ballot_past : d.on_ballot, { year: currentCycleYear() });
+}
 
 function officeCode(title: string): string {
   if (title.includes("At-Large")) return "AL";
@@ -100,7 +108,7 @@ function SeatRow({ o, lang, d }: { o: StackedOffice; lang: "en" | "es"; d: Retur
     // used below is therefore always true for this branch (TS narrows
     // o.level to the literal "judicial" inside this block, which is why
     // that condition can't just be inlined here the way it is below).
-    const meta = d.on_ballot + seatSuffix;
+    const meta = onBallotText(d) + seatSuffix;
     return (
       <div className="seat wrap">
         {avatar}
@@ -135,14 +143,14 @@ function SeatRow({ o, lang, d }: { o: StackedOffice; lang: "en" | "es"; d: Retur
   // genuinely unambiguous case. Untrusted offices fall back to the same
   // "on ballot" assumption as before any of today's fixes, honestly
   // disclosing nothing rather than confidently claiming a wrong year.
-  const nextYear = nextElectionYear(o.term_start_year, o.term_length_years);
+  const nextYear = nextElectionYear(o.term_start_year, o.term_length_years, o.term_start_precise ? (o.term_start_month ?? null) : null);
   const offCycle =
     o.level !== "municipal" &&
     !tracked &&
     o.term_length_years > 2 &&
     o.term_start_precise &&
     nextYear !== null &&
-    nextYear !== CURRENT_CYCLE_YEAR;
+    nextYear !== currentCycleYear();
   if (offCycle) {
     return (
       <div className="seat">
@@ -156,7 +164,7 @@ function SeatRow({ o, lang, d }: { o: StackedOffice; lang: "en" | "es"; d: Retur
       </div>
     );
   }
-  const meta = (tracked || o.level !== "municipal" ? d.on_ballot : d.no_race_this_cycle) + seatSuffix;
+  const meta = (tracked || o.level !== "municipal" ? onBallotText(d) : tf(d.no_race_this_cycle, { year: currentCycleYear() })) + seatSuffix;
   if (!tracked) {
     return (
       <div className="seat">
@@ -240,13 +248,13 @@ export default async function BallotPage({
     const pendingOfficeIds = offices
       .filter((o) => {
         if (o.race_id !== null || o.level === "judicial") return false;
-        const nextYear = nextElectionYear(o.term_start_year, o.term_length_years);
+        const nextYear = nextElectionYear(o.term_start_year, o.term_length_years, o.term_start_precise ? (o.term_start_month ?? null) : null);
         const offCycle =
           o.level !== "municipal" &&
           o.term_length_years > 2 &&
           o.term_start_precise &&
           nextYear !== null &&
-          nextYear !== CURRENT_CYCLE_YEAR;
+          nextYear !== currentCycleYear();
         return !offCycle;
       })
       .map((o) => o.id);

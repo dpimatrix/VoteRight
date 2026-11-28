@@ -69,13 +69,20 @@ if (!process.env.DATABASE_URL || !process.env.RESEND_API_KEY) {
   for (const f of ["app/.env.production", "app/.env.local"]) {
     if (!existsSync(f)) continue;
     const contents = readFileSync(f, "utf8");
+    // LAST match wins, like the shell wrappers' read_env_var (audit db L11):
+    // this used to take the FIRST, so a file with an old value above the
+    // real one resolved differently in this job than in every other.
+    const lastValue = (name) => {
+      const all = [...contents.matchAll(new RegExp(`^${name}=(.*)$`, "gm"))];
+      return all.length ? all[all.length - 1][1].replace(/^["']|["']$/g, "") : null;
+    };
     if (!process.env.DATABASE_URL) {
-      const m = contents.match(/^DATABASE_URL=(.*)$/m);
-      if (m) process.env.DATABASE_URL = m[1].replace(/^["']|["']$/g, "");
+      const v = lastValue("DATABASE_URL");
+      if (v) process.env.DATABASE_URL = v;
     }
     if (!process.env.RESEND_API_KEY) {
-      const m = contents.match(/^RESEND_API_KEY=(.*)$/m);
-      if (m) process.env.RESEND_API_KEY = m[1].replace(/^["']|["']$/g, "");
+      const v = lastValue("RESEND_API_KEY");
+      if (v) process.env.RESEND_API_KEY = v;
     }
   }
 }

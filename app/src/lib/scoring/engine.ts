@@ -1,5 +1,6 @@
 /**
- * Alignment-scoring engine — implements docs/SCORING.md v0.1 exactly.
+ * Alignment-scoring engine — implements docs/SCORING.md exactly (currently v0.2;
+ * the S8 changelog in that document lists what changed from v0.1).
  *
  * Pure functions: no DB, no clock ambiguity (the reference date is a parameter),
  * no model calls. Same inputs + same ALGORITHM_VERSION → same output (S1.4).

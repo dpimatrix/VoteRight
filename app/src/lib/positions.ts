@@ -25,7 +25,7 @@ export async function politiciansWithVotes() {
 
 export async function votesForCoding(politicianId: string, limit = 40) {
   const { rows } = await db().query(
-    `SELECT v.bill_external_id, v.bill_title, v.vote, v.voted_at::text AS date, v.source_url,
+    `SELECT v.bill_external_id, v.bill_title, v.vote, v.voted_at::text AS date, v.source_url, v.vote_question,
             EXISTS (
               SELECT 1 FROM politician_positions pp
                JOIN citations c ON c.id = pp.citation_id
@@ -39,7 +39,7 @@ export async function votesForCoding(politicianId: string, limit = 40) {
   );
   return rows as {
     bill_external_id: string; bill_title: string; vote: string; date: string;
-    source_url: string; already_coded: boolean;
+    source_url: string; already_coded: boolean; vote_question: string | null;
   }[];
 }
 

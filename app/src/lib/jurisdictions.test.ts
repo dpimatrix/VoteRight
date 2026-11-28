@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   appellateCircuitForCounty,
   COUNTY,
-  CURRENT_CYCLE_YEAR,
+  currentCycleYear,
+  cycleElectionHasPassed,
+  generalElectionDay,
   extractCensusGeography,
   extractCoordinates,
   extractDistricts,
@@ -422,8 +424,39 @@ describe("nextElectionYear (2026-08-14 fix — 'On your ballot in 2026' used to 
     expect(nextElectionYear(2025, 4)).toBe(2028);
   });
 
-  it("matches CURRENT_CYCLE_YEAR for a seat genuinely up this cycle (e.g. a governor elected in step with this year's cycle)", () => {
-    expect(nextElectionYear(2023, 4)).toBe(CURRENT_CYCLE_YEAR);
+  it("lands on the 2026 cycle for a seat genuinely up that year (e.g. a governor elected in step with it)", () => {
+    expect(nextElectionYear(2023, 4)).toBe(2026);
+  });
+
+  it("a term that began in December began in its own election year (audit M13)", () => {
+    // Montgomery County officials: elected November 2022, sworn in December 2022, next up 2026.
+    expect(nextElectionYear(2022, 4, 12)).toBe(2026);
+    expect(nextElectionYear(2023, 4, 1)).toBe(2026);
+    expect(nextElectionYear(2022, 4)).toBe(2025); // month unknown: the old January formula
+  });
+});
+
+describe("current election cycle is derived from the calendar, not a constant (audit M13)", () => {
+  it("knows general election day: first Tuesday after the first Monday of November", () => {
+    expect(generalElectionDay(2026).toISOString().slice(0, 10)).toBe("2026-11-03");
+    expect(generalElectionDay(2028).toISOString().slice(0, 10)).toBe("2028-11-07");
+    expect(generalElectionDay(2022).toISOString().slice(0, 10)).toBe("2022-11-08");
+    expect(generalElectionDay(2032).toISOString().slice(0, 10)).toBe("2032-11-02");
+  });
+
+  it("stays on the cycle through the results period, then rolls over by itself", () => {
+    expect(currentCycleYear(new Date("2026-06-01T12:00:00Z"))).toBe(2026);
+    expect(currentCycleYear(new Date("2026-11-28T12:00:00Z"))).toBe(2026); // results period
+    expect(currentCycleYear(new Date("2027-01-15T12:00:00Z"))).toBe(2028);
+    expect(currentCycleYear(new Date("2027-07-01T12:00:00Z"))).toBe(2028);
+    expect(currentCycleYear(new Date("2028-01-01T00:00:00Z"))).toBe(2028);
+  });
+
+  it("does not call the election over while polls are open anywhere in the US", () => {
+    expect(cycleElectionHasPassed(new Date("2026-11-03T23:00:00Z"))).toBe(false); // election evening, Eastern
+    expect(cycleElectionHasPassed(new Date("2026-11-04T08:00:00Z"))).toBe(false); // still Nov 3 in American Samoa
+    expect(cycleElectionHasPassed(new Date("2026-11-04T12:00:00Z"))).toBe(true);
+    expect(cycleElectionHasPassed(new Date("2027-03-01T00:00:00Z"))).toBe(false); // 2028 cycle, not yet held
   });
 
   it("a 6-year Senate term started off-cycle lands on neither 2026 nor a round number", () => {

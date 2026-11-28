@@ -178,7 +178,17 @@ try {
   const billsRes = await client.query(
     `SELECT DISTINCT v.bill_external_id, v.bill_title, v.source_url, v.jurisdiction_id
        FROM voting_records v
-      WHERE NOT EXISTS (
+      -- Audit 2026-11-28 (db M8): only draft from a vote ON THE BILL ITSELF.
+      -- A yea on a motion to table, recommit, invoke cloture, adopt a rule or
+      -- amend is not a vote "for the bill", and drafting "Voted for Bill X"
+      -- from it put a wrong claim about a real person in front of the
+      -- reviewer. vote_question IS NULL covers sources that give no question
+      -- (the county bill-vote feed, where every row is the bill vote) and
+      -- rows ingested before the column existed.
+      WHERE (v.vote_question IS NULL
+             OR (v.vote_question ~* '(passage|on passage|third reading|final reading|conference report|concur|adopt(ion)? of the (bill|resolution)|suspend the rules and pass|\\[passage\\]|\\[bill-passage\\])'
+                 AND v.vote_question !~* '(table|recommit|cloture|amend|\\[amendment\\]|\\[committee|motion to (proceed|reconsider|instruct|adjourn)|previous question|\\mrule\\M|point of order)'))
+        AND NOT EXISTS (
         SELECT 1 FROM politician_positions pp JOIN citations c ON c.id = pp.citation_id
          WHERE c.url = v.source_url
       )
@@ -247,7 +257,7 @@ try {
     if (dryRun) continue;
 
     const votes = await client.query(
-      `SELECT politician_id, vote FROM voting_records WHERE bill_external_id = $1 AND vote IN ('yea','nay')`,
+      `SELECT politician_id, vote FROM voting_records WHERE bill_external_id = $1 AND vote IN ('yea','nay')`, // P3: an absence or abstention is never coded
       [bill.bill_external_id],
     );
     for (const v of votes.rows) {

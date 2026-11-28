@@ -74,3 +74,53 @@ jobs:
       - name: Lint (informational)
         continue-on-error: true
         run: npm run lint
+
+  database:
+    # Audit 2026-11-28 (db H3 / L5). Until now nothing in CI touched db/ at all,
+    # and docs/SCHEMA.sql had quietly stopped being able to build a database
+    # (a table referenced `users` before it existed; an extension was only
+    # mentioned in a comment; indexes and seed rows existed only in
+    # migrations). This job builds a real PostgreSQL from the canonical
+    # schema and the dev seed on every push, then runs the integration tests
+    # that exercise the guardrail constraints and triggers against it.
+    name: Database (schema builds, guardrails hold)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: vrtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: ci
+      INTEGRATION_DATABASE_URL: postgres://postgres:ci@localhost:5432/vrtest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Build a database from docs/SCHEMA.sql
+        run: psql -h localhost -U postgres -d vrtest -v ON_ERROR_STOP=1 -q -f docs/SCHEMA.sql
+      - name: Load the dev seed (must satisfy every constraint and trigger)
+        run: psql -h localhost -U postgres -d vrtest -v ON_ERROR_STOP=1 -q -f db/seed.sql
+      - name: A fresh database has no pending migrations once baselined
+        run: |
+          npm ci --prefix app
+          node db/migrate.mjs baseline --yes --url="$INTEGRATION_DATABASE_URL"
+          node db/migrate.mjs check --url="$INTEGRATION_DATABASE_URL"
+      - name: Integration tests (guardrails against a real database)
+        working-directory: app
+        run: npx vitest run src/lib/integration.test.ts
+      - name: Scripts parse
+        run: |
+          for f in db/*.mjs db/ingest/*.mjs db/smoke/*.mjs; do node --check "$f"; done
+          for f in $(git ls-files 'db/*.sh' 'db/**/*.sh'); do bash -n "$f"; done

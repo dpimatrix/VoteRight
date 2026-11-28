@@ -156,7 +156,12 @@ await check("deepest-coverage pilot region: Montgomery County ballot", async () 
   return `${titles.length} offices`;
 });
 
-// ADVISORY (never fails the run): the daily tamper-evidence checkpoint is
+// A HARD failure since the 2026-11-28 audit (db M2). It used to be advisory
+// "until the credential is healthy", and its own history shows what that
+// buys: pushes failed for weeks and nothing noticed. Tamper evidence that
+// is not reaching the public repo is not evidence, so a stale checkpoint now
+// fails the smoke run. Original note:
+// the daily tamper-evidence checkpoint is
 // committed and pushed by a cron on the VPS. Found 2026-09-19: the push
 // step fails (expired GitHub token) and nothing noticed -- and as of
 // 2026-09-21 origin/main has never received a single checkpoint file, so the
@@ -179,7 +184,6 @@ await check(
     expect(ageDays <= 3, `newest checkpoint on GitHub is ${ageDays.toFixed(1)} days old (${latest.commit.committer.date.slice(0, 10)})`);
     return `${ageDays.toFixed(1)} days old`;
   },
-  { advisory: true },
 );
 
 // ── Report ──────────────────────────────────────────────────────────────

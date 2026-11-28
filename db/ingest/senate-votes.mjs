@@ -219,6 +219,9 @@ try {
       const docName = tag(detailXml, "document_name");
       const title = (docName ? `${docName}: ${tag(detailXml, "vote_document_text") ?? tag(detailXml, "vote_title")}` : (tag(detailXml, "vote_title") ?? "(untitled)")).slice(0, 500);
       const rollId = `senate-roll-${congress}-${session}-${voteNumber}`;
+      // "On Passage of the Bill", "On the Cloture Motion", "On the Motion to
+      // Table"... -- this element was read past before (audit db M8).
+      const voteQuestion = tag(detailXml, "vote_question_text") ?? tag(detailXml, "question") ?? null;
       const sourceUrl = `https://www.senate.gov/legislative/LIS/roll_call_votes/vote${congress}${session}/vote_${congress}_${session}_${padded}.htm`;
 
       for (const m of members) {
@@ -235,10 +238,10 @@ try {
           continue;
         }
         const ins = await client.query(
-          `INSERT INTO voting_records (politician_id, jurisdiction_id, bill_external_id, bill_title, vote, voted_at, source_url)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+          `INSERT INTO voting_records (politician_id, jurisdiction_id, bill_external_id, bill_title, vote, voted_at, source_url, vote_question, chamber)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'senate')
            ON CONFLICT (politician_id, bill_external_id) DO NOTHING`,
-          [polId, JURISDICTION, rollId, title, vote, votedAt, sourceUrl],
+          [polId, JURISDICTION, rollId, title, vote, votedAt, sourceUrl, voteQuestion ? String(voteQuestion).slice(0, 300) : null],
         );
         upserted += ins.rowCount ?? 0;
       }

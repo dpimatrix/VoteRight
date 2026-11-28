@@ -67,12 +67,30 @@ run_step() {
   fi
 }
 
-run_step node db/migrate.mjs up
+# Audit 2026-11-28 (db M3): this job used to run `migrate.mjs up`, applying
+# whatever was pending, unattended, every Wednesday. If the owner had pulled
+# new code but not yet built and restarted (or the build failed), the OLD
+# build kept serving while this cron changed the schema under it -- and the
+# repo has migrations that drop columns an older build still reads. A failed
+# migration did not stop the ingesters either. Migrations are a deploy step
+# (pull, build, migrate, restart -- docs/DEPLOY.md), never a cron side effect.
+# The job now only CHECKS: with anything pending it records a failed row in
+# ingestion_runs (visible in /admin's Data-freshness panel) and stops before
+# any ingester runs against a schema it may not expect.
+echo "── migration check ──"
+if ! node db/migrate.mjs check --log; then
+  echo "FAILED: migrations are pending; ingest skipped. Finish the deploy (docs/DEPLOY.md), then re-run."
+  exit 1
+fi
 run_step node db/ingest/votes.mjs
 run_step node db/ingest/council-sponsorships.mjs
 run_step node db/ingest/council-sponsorships-pg.mjs
 run_step node db/ingest/council-sponsorships-fairfax.mjs
 run_step node db/ingest/council-sponsorships-arlington.mjs
 run_step node db/ingest/council-sponsorships-dc.mjs
+# Real Wayback captures for citations that still have none (audit: archive_url
+# used to be a hand-built URL nobody had actually captured). Polite and slow by
+# design; whatever is left is picked up next week.
+run_step node db/archive-pending.mjs --limit=40
 
 exit "$status"

@@ -10,6 +10,24 @@
 -- schema and the schema_migrations ledger. After this, production contains
 -- real structure + real people only; db/seed.sql (fictional) is dev-only.
 
+-- GUARD (audit 2026-11-28, db M12). This file was meant to run exactly once,
+-- in July 2026, and it empties EVERY data table -- with CASCADE, so it also
+-- takes every table added since (signed_actions, sessions, payments, ...).
+-- It used to run the moment psql was pointed at it. It now refuses unless the
+-- session has explicitly said so:
+--
+--   psql "$URL" -c "SET voteright.confirm_cutover = 'WIPE-ALL-DATA'" -f db/cutover-d1.sql
+--   (the SET must be in the same session; with -c ... -f it is)
+--
+-- If you are reading this because a runbook told you to run this file against
+-- production: stop. That step is done. The file is kept for history only.
+DO $$
+BEGIN
+  IF current_setting('voteright.confirm_cutover', true) IS DISTINCT FROM 'WIPE-ALL-DATA' THEN
+    RAISE EXCEPTION 'cutover-d1.sql deletes ALL data and was a one-time step (July 2026). Refusing to run. See the guard comment at the top of the file.';
+  END IF;
+END $$;
+
 TRUNCATE
   jurisdictions, politicians, offices, election_cycles, races, race_incumbents,
   candidacies, topics, users, voter_priorities, citations, office_terms,

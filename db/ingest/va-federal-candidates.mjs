@@ -40,6 +40,7 @@
 // Usage: node db/ingest/va-federal-candidates.mjs [--url=<postgres url>]
 
 import { createRequire } from "node:module";
+import { decodeText, matchIncumbent } from "./name-match.mjs";
 const require = createRequire(new URL("../../app/package.json", import.meta.url));
 const { Client } = require("pg");
 
@@ -56,7 +57,7 @@ async function fetchWithRetry(u, attempts = 4) {
     try {
       const res = await fetch(u, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error(`${res.status}`);
-      return await res.text();
+      return decodeText(await res.arrayBuffer()); // not res.text(): that assumes UTF-8 (audit db L8)
     } catch (e) {
       if (i === attempts) throw e;
       const wait = 1500 * i;
@@ -168,10 +169,8 @@ try {
           WHERE ot.office_id = $1 AND ot.term_end IS NULL`,
         [office.id],
       );
-      const matches = incumbents.rows.some((r) => {
-        const lastToken = r.full_name.trim().split(/\s+/).pop().toLowerCase();
-        return lastToken && candidateNamesInGroup.some((n) => n.toLowerCase().includes(lastToken));
-      });
+      // Whole-token surname + agreeing given name (audit db H4), not a substring.
+      const matches = incumbents.rows.some((r) => candidateNamesInGroup.some((n) => matchIncumbent(r.full_name, n) === "match"));
       if (matches) qualifying.push(office);
     }
     return qualifying.length === 1 ? qualifying[0] : null;
@@ -201,13 +200,25 @@ try {
         WHERE ot.office_id = $1 AND ot.term_end IS NULL`,
       [officeId],
     );
-    const nameMatches = incumbents.rows.filter((r) => {
-      const lastToken = r.full_name.trim().split(/\s+/).pop().toLowerCase();
-      return lastToken && fullName.toLowerCase().includes(lastToken);
-    });
+    // Audit 2026-11-28 (db H4): whole-token surname AND agreeing given name --
+    // see name-match.mjs for the substring bug this replaces ("Kathleen"
+    // contains "lee"). A ballot name that shares an incumbent's surname but
+    // not the given name is never merged and never auto-created: it could be
+    // the incumbent under a nickname, or a relative. A person decides.
+    const verdicts = incumbents.rows.map((r) => ({ r, v: matchIncumbent(r.full_name, fullName) }));
+    const nameMatches = verdicts.filter((x) => x.v === "match");
     if (nameMatches.length === 1) {
       stats.matchedIncumbent += 1;
-      return nameMatches[0].id;
+      return nameMatches[0].r.id;
+    }
+    const surnameOnly = verdicts.filter((x) => x.v === "surname_only");
+    if (nameMatches.length > 1 || surnameOnly.length > 0) {
+      const exactFirst = await client.query(`SELECT id FROM politicians WHERE lower(full_name) = lower($1)`, [fullName]);
+      if (exactFirst.rowCount !== 1) {
+        stats.ambiguousSkipped += 1;
+        ambiguousLog.push(`${fullName} (shares a surname with current officeholder ${(nameMatches[0] ?? surnameOnly[0]).r.full_name}; given name not confirmed)`);
+        return null;
+      }
     }
     const exact = await client.query(`SELECT id, party FROM politicians WHERE lower(full_name) = lower($1)`, [fullName]);
     if (exact.rowCount === 1) { stats.matchedExactName += 1; return exact.rows[0].id; }

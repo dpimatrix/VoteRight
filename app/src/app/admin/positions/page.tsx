@@ -60,6 +60,9 @@ export default async function AdminPositionsPage({
             <div style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap" }}>
               <span className={`chip band ${v.vote === "yea" ? "b2" : v.vote === "nay" ? "bm2" : "b0"}`}>{v.vote.toUpperCase()}</span>
               <strong style={{ flex: 1, fontSize: "0.9rem" }}>{v.bill_external_id} · {v.bill_title}</strong>
+              {/* What the vote was actually ON (audit db M8). A yea on a motion to
+                  table or recommit is not a vote for the bill -- read this first. */}
+              {v.vote_question && <span className="chip band b0">Question: {v.vote_question}</span>}
               <a className="chip cite" href={v.source_url} target="_blank" rel="noreferrer">▣ record · {v.date}</a>
             </div>
             {v.already_coded && <p className="nopos" style={{ margin: "0.3rem 0 0" }}>Already coded from this record.</p>}

@@ -6,6 +6,8 @@ import {
   hasUnnarrowedDistrictSeats,
   listBrowsableJurisdictions,
   userResidence,
+  currentCycleYear,
+  cycleElectionHasPassed,
 } from "@/lib/jurisdictions";
 
 /* JSON read-side counterpart to the / (ballot) page — used by the native app,
@@ -65,6 +67,11 @@ export async function GET(request: Request) {
     jurisdictions,
     offices,
     hasUnnarrowedDistrictSeats: hasUnnarrowedDistrictSeats(offices),
+    // The cycle the copy should name, and whether its election day is over --
+    // computed on the server so the app never carries its own hard-coded year
+    // (audit M13).
+    cycleYear: currentCycleYear(),
+    cycleElectionPassed: cycleElectionHasPassed(),
     visiting: visited ? { ocdId: visited.ocd_id, name: visited.name } : null,
     // Kept in full (not filtered out) so a jurisdiction with children --
     // Montgomery County with Rockville underneath -- still shows as the

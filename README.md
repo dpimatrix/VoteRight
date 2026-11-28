@@ -16,8 +16,8 @@ never scored.
 | Path | What |
 |---|---|
 | `docs/ARCHITECTURE.md` | Domain model, schema rationale, workflows, legal guardrails (read §2 first) |
-| `docs/SCHEMA.sql` | Canonical DDL — validated on PostgreSQL 16; constraints are load-bearing |
-| `docs/SCORING.md` | Alignment-scoring methodology v0.1 (published & versioned per §2.3) |
+| `docs/SCHEMA.sql` | Canonical DDL — built on PostgreSQL 17 by CI on every push (the `database` job); constraints and triggers are load-bearing |
+| `docs/SCORING.md` | Alignment-scoring methodology v0.2 (published & versioned per §2.3) |
 | `docs/COUNSEL-REVIEW.md` | The 14 open legal items, packaged per legal domain with phase gates |
 | `docs/ARCHITECTURE.artifact.html` | Source of the published architecture page |
 | `app/` | **Phase 1 build** — Next.js monolith (see `app/README.md`) |

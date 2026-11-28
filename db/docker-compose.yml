@@ -6,7 +6,9 @@ services:
       POSTGRES_PASSWORD: vr
       POSTGRES_DB: voteright
     ports:
-      - "5433:5432"
+      # Bound to this machine only. It used to be published on every network
+      # interface with the password in this file (audit 2026-11-28, db M1).
+      - "127.0.0.1:5433:5432"
     volumes:
       - ../docs/SCHEMA.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro

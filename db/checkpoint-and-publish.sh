@@ -62,6 +62,14 @@ log_and_exit() {
   exit "$3"
 }
 
+# Audit 2026-11-28 (db M2): before publishing a new head, prove the chain and
+# every checkpoint already published still agree with the database. A
+# mismatch means history changed after it was published -- that must be
+# loud, and must NOT be papered over by publishing a fresh, consistent head.
+if ! node db/verify-chain.mjs; then
+  log_and_exit failed "CHAIN VERIFICATION FAILED -- signed_actions no longer matches a published checkpoint. Nothing was published. Run: node db/verify-chain.mjs" 1
+fi
+
 if ! node db/checkpoint.mjs; then
   log_and_exit failed "node db/checkpoint.mjs failed (see cron output for detail)" 1
 fi
@@ -73,7 +81,10 @@ fi
 if ! git add docs/audit-checkpoints/; then
   log_and_exit failed "git add failed" 1
 fi
-if ! git commit -m "Daily audit checkpoint: $(date -u +%F)"; then
+# Commit ONLY the checkpoint path (audit db L4): a bare `git commit` took the
+# whole index, so anything else staged on the VPS would have been published
+# to the public repo along with it.
+if ! git commit -m "Daily audit checkpoint: $(date -u +%F)" -- docs/audit-checkpoints/; then
   log_and_exit failed "git commit failed" 1
 fi
 if ! git push origin main; then

@@ -38,12 +38,23 @@ if [ ! -d "$SRC" ]; then
   exit 0
 fi
 
+umask 077
 mkdir -p "$BACKUP_ROOT"
+chmod 700 "$BACKUP_ROOT" 2>/dev/null || true
 
+# Audit 2026-11-28 (db L3): rsync's exit status was never checked, so a failed
+# copy still replaced "latest" below and printed OK. A failed snapshot is now
+# removed and the previous "latest" is left untouched.
 if [ -d "$LATEST_LINK" ]; then
   rsync -a --delete --link-dest="$LATEST_LINK" "$SRC" "$NEW_SNAPSHOT/"
 else
   rsync -a "$SRC" "$NEW_SNAPSHOT/"
+fi
+RSYNC_STATUS=$?
+if [ "$RSYNC_STATUS" -ne 0 ]; then
+  echo "FAILED: rsync exited $RSYNC_STATUS -- snapshot discarded, 'latest' unchanged" >&2
+  rm -rf "$NEW_SNAPSHOT"
+  exit 1
 fi
 
 # Repoint "latest" (a real directory, not a symlink, so --link-dest above can
@@ -57,7 +68,10 @@ echo "OK: $NEW_SNAPSHOT ($(du -sh "$NEW_SNAPSHOT" | cut -f1) apparent, hardlinks
 # Hardlinking means this is much cheaper than 60x the directory's real size —
 # only files that actually changed between consecutive snapshots consume new
 # space — but it's not free, so still bounded rather than kept forever.
-ls -1dt "$BACKUP_ROOT"/20* 2>/dev/null | tail -n +61 | while read -r old; do
+# Sorted by NAME (the timestamp), newest first -- not by mtime: rsync -a copies
+# the source directory's own mtime onto every snapshot, so an mtime sort could
+# tie and prune the newest snapshots instead of the oldest (audit db L3).
+ls -1d "$BACKUP_ROOT"/20* 2>/dev/null | sort -r | tail -n +61 | while read -r old; do
   echo "Pruning old snapshot: $old"
   rm -rf "$old"
 done

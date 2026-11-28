@@ -1,6 +1,6 @@
 # VoteRight — Alignment-Scoring Methodology
 
-Status: v0.1 — design decided, pending counsel/bias review (ARCHITECTURE.md §13, item 11)
+Status: v0.2 — design decided, pending counsel/bias review (ARCHITECTURE.md §13, item 11). See the S8 changelog for what changed from v0.1.
 Governs: computation of `alignment_scores` and every user-facing presentation of candidate–voter fit
 Companion to: ARCHITECTURE.md §5.1 (summary), SCHEMA.sql (`topic_axes`, `position_codings`)
 
@@ -163,3 +163,29 @@ published alongside the methodology page. v0.1 acceptance gates:
   audit run. Threshold or weight changes are *minor*; substrate changes (S2) are *major*.
 - Counsel review checkpoint before Phase 1 ships (ARCHITECTURE.md §13, item 11) and
   whenever a major version changes what the platform asserts about a named candidate.
+
+### Changelog
+
+**v0.2 (engine: 2026-08-29; this document: 2026-11-28).** The engine was bumped to
+`score-v0.2` in August, but this document still said v0.1 and did not state the rule
+that changed -- a gap in the change control this section itself requires, found by the
+November 2026 code audit and closed here.
+
+- **Rounding of an exact half (S3/S4).** When an axis's weighted mean lands exactly
+  halfway between two integer codings, it is rounded **half away from zero**: +1.5
+  becomes +2 and -1.5 becomes -2. v0.1's implementation used the language's default
+  rounding, which sends -1.5 to -1 and +1.5 to +2 -- one full unit more favorable to
+  one direction than its mirror image, exactly the directional bias the S7
+  partisan-symmetry gate exists to catch.
+- **Order within a band (S1.1).** Candidates in the same overall band are listed
+  alphabetically. They used to be ordered by the raw aggregate, which S1.1 says is never
+  shown; the order revealed it.
+- **Evidence must be cited (S2).** The query that feeds the engine now requires the
+  position's citation (an inner join), and the database refuses a scoring-usable coding
+  on an uncited position. Previously this held only because the app's own writer always
+  added one.
+
+**Known gap, not yet built.** S3 says that when two usable codings on the same axis
+conflict, the conflict is "queued as a candidate integrity-flag suggestion". The engine
+detects the conflict and the page shows it to the voter, but nothing queues a suggestion
+for staff. Until that is built, staff find conflicts by the on-page conflict marker.

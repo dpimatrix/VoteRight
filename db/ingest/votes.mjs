@@ -55,7 +55,12 @@ try {
     `SELECT DISTINCT p.id, p.full_name FROM politicians p
        JOIN office_terms ot ON ot.politician_id = p.id
        JOIN offices o ON o.id = ot.office_id
-      WHERE o.jurisdiction_id = $1`,
+      WHERE o.jurisdiction_id = $1
+        -- Council seats only (audit db L9). This is the Council's own roll
+        -- call; matching by surname against EVERYONE who ever held any county
+        -- office (judges, school board...) could attribute a former
+        -- councilmember's votes to an unrelated namesake.
+        AND o.title ILIKE '%council%'`,
     [COUNTY],
   );
   const byLast = new Map();
@@ -81,7 +86,9 @@ try {
     const u = new URL(DATASET);
     u.searchParams.set("$limit", "1000");
     u.searchParams.set("$offset", String(offset));
-    u.searchParams.set("$order", "action_date");
+    // :id breaks ties: paging by $offset over a non-unique sort can skip or
+    // repeat rows that share an action_date (audit db L9).
+    u.searchParams.set("$order", "action_date, :id");
     u.searchParams.set("$where", `action_date >= '${since}'`);
     const res = await fetch(u, { signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`socrata ${res.status}`);

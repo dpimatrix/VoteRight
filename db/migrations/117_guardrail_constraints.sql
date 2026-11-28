@@ -36,7 +36,7 @@ CREATE TRIGGER signed_actions_append_only
     FOR EACH ROW EXECUTE FUNCTION forbid_history_edit();
 
 -- The chain itself allowed forks: seq and prev_hash were not unique.
-CREATE UNIQUE INDEX idx_signed_actions_seq ON signed_actions (seq);
+CREATE UNIQUE INDEX idx_signed_actions_seq_unique ON signed_actions (seq);
 CREATE UNIQUE INDEX idx_signed_actions_prev_hash ON signed_actions (prev_hash) WHERE prev_hash IS NOT NULL;
 
 -- ─────────────────────────────────────────────────────────────────────────

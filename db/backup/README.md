@@ -78,12 +78,15 @@ whichever account runs them — same relative layout as VoteRight's, so
 
 ## Windows side — getting a copy off the VPS entirely
 
-`windows-pull-backups.ps1` — `scp -r`'s both accounts' `~/backups/` down to
-`C:\Backups\VPS\voteright\` and `C:\Backups\VPS\safariis\`. Fill in the
-placeholders at the top of the script (VPS hostname, Safariis' SSH username),
-set up key-based SSH auth so it can run unattended, then wire it into Windows
-Task Scheduler on a daily trigger a few hours after the VPS-side jobs run.
-Full instructions are in the script's own header comment.
+`windows-pull-backups.ps1` — copies VoteRight's database dumps and newest media
+snapshot, and Safariis' backup folder, down to this Windows machine. Its
+settings (host, account names, local folder, optional mail password) live in
+`%USERPROFILE%\.voteright-backup.psd1`, **not** in the script: this repository
+is public. Set up key-based SSH auth so it can run unattended, then register
+it in Windows Task Scheduler on a daily trigger a few hours after the VPS-side
+jobs run (the exact `schtasks` line is in the script's header). The script
+fails loudly if the newest dump it pulled is stale or too small, and removes
+local dumps older than `LocalKeepDays`.
 
 No `rsync` is installed on this machine (`scp -r` re-copies everything each
 run rather than only what changed) — fine at current data volumes, worth
@@ -91,16 +94,51 @@ revisiting if pulls start taking a long time or the backup volume grows a
 lot (installing `rsync` for Windows, e.g. via WSL, would make this a real
 delta-sync).
 
+## Encryption and permissions (audit 2026-11-28)
+
+A dump contains everything in the database, including voter contact emails and
+the link between a voter and their referendum ballot token. Both backup scripts
+now run with `umask 077` and keep their folders owner-only (this VPS is shared
+with another site). `backup-db.sh` encrypts each dump with
+[age](https://github.com/FiloSottile/age) once `BACKUP_AGE_RECIPIENT` is set in
+`app/.env.production` -- see that script's header for the three setup steps.
+The private key must live somewhere that is **not** the VPS; without it an
+encrypted backup cannot be restored, so keep two copies.
+
+Every `backup-db.sh` run writes a `backup-db` row to `ingestion_runs`. A failed
+or missing nightly backup shows in /admin's Data-freshness panel.
+
 ## Testing a restore
 
-Don't skip this. A concrete first test, doable without touching production:
+Don't skip this. **No restore has been recorded yet** -- until one has, the
+backups are a hope, not a control. A concrete first test, doable without
+touching production. It does not need `createdb` rights on the VPS: do it on
+any machine with Docker.
 
 ```bash
-# On the VPS (or download a .dump file and do this anywhere with Postgres):
+# 1. Copy one dump to your own machine (the Windows pull already does this).
+# 2. If it is encrypted (.dump.age), decrypt it with the private key:
+age -d -i voteright-backup.key -o voteright.dump voteright-<date>.dump.age
+# 3. Restore into a throwaway PostgreSQL and count:
+docker run -d --name vr-restore -e POSTGRES_PASSWORD=x postgres:17-alpine
+docker exec vr-restore psql -U postgres -c "CREATE DATABASE restore_test"
+docker exec -i vr-restore pg_restore -U postgres -d restore_test --no-owner < voteright.dump
+docker exec vr-restore psql -U postgres -d restore_test -c \
+  "SELECT (SELECT count(*) FROM politicians) AS politicians, (SELECT count(*) FROM users) AS users, (SELECT max(applied_at) FROM schema_migrations) AS last_migration;"
+# 4. Compare with production's own counts, then remove the container and the
+#    decrypted file:
+docker rm -f vr-restore && rm voteright.dump
+```
+
+Record the date and the counts in `docs/OPERATIONS-CALENDAR.md` and repeat every
+quarter (there is a row for it there).
+
+The older VPS-side variant, if the `voteright` role may create databases:
+
+```bash
 createdb voteright_restore_test
 pg_restore -d voteright_restore_test ~/backups/db/voteright-<date>.dump
 psql voteright_restore_test -c "SELECT count(*) FROM politicians;"
-# Compare against production's real count — then drop the test DB.
 dropdb voteright_restore_test
 ```
 

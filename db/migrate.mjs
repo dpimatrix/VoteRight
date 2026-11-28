@@ -4,9 +4,13 @@
 //
 //   node db/migrate.mjs status              what's applied / pending
 //   node db/migrate.mjs up                  apply pending migrations in order
-//   node db/migrate.mjs baseline            mark all pending as applied WITHOUT
+//   node db/migrate.mjs check [--log]       exit 1 if anything is pending (for
+//                                           scheduled jobs; --log also records a
+//                                           failed row in ingestion_runs)
+//   node db/migrate.mjs baseline --yes      mark all pending as applied WITHOUT
 //                                           running them (fresh DBs built from the
-//                                           full SCHEMA.sql already contain them)
+//                                           full SCHEMA.sql already contain them).
+//                                           Without --yes it only lists them.
 //
 // Connection: --url=… > DATABASE_URL (env var, or read directly from
 // app/.env.production / app/.env.local if not already set -- this script
@@ -39,12 +43,19 @@ const dir = opt("dir") ?? path.join(path.dirname(fileURLToPath(import.meta.url))
 // production. Same env-file fallback close-and-notify-threads.mjs already
 // uses for the identical reason (a systemd --user service/manual script
 // invocation doesn't inherit an interactive shell's exported vars either).
+// Audit 2026-11-28 (db L6/L11): the env files were looked up relative to the
+// CURRENT directory, so running this from anywhere but the repo root silently
+// used the local default; and the FIRST DATABASE_URL line won, while the shell
+// wrappers take the LAST (a hand-edited file with an old value above the real
+// one resolved differently per job). Both fixed: repo-root relative, last wins.
+const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (!process.env.DATABASE_URL) {
   for (const f of ["app/.env.production", "app/.env.local"]) {
-    if (!existsSync(f)) continue;
-    const m = readFileSync(f, "utf8").match(/^DATABASE_URL=(.*)$/m);
-    if (m) {
-      process.env.DATABASE_URL = m[1].replace(/^["']|["']$/g, "");
+    const full = path.join(repoRoot, f);
+    if (!existsSync(full)) continue;
+    const all = [...readFileSync(full, "utf8").matchAll(/^DATABASE_URL=(.*)$/gm)];
+    if (all.length) {
+      process.env.DATABASE_URL = all[all.length - 1][1].replace(/^["']|["']$/g, "");
       break;
     }
   }
@@ -54,11 +65,22 @@ if (!process.env.DATABASE_URL) {
 // should fall through to the default too, not get used as a literally-empty
 // connection string that fails with a confusing SASL error instead of a
 // clear "connection refused" against the obvious local default.
-const url = opt("url") || process.env.DATABASE_URL || "postgres://postgres:vr@localhost:5433/voteright";
+const LOCAL_DEFAULT = "postgres://postgres:vr@localhost:5433/voteright";
+const url = opt("url") || process.env.DATABASE_URL || LOCAL_DEFAULT;
+if (url === LOCAL_DEFAULT && !opt("url")) {
+  // Used to happen silently -- the wrong database is a worse failure than no database.
+  console.error("migrate: no DATABASE_URL found (env, app/.env.production, app/.env.local); using the LOCAL DEV default on localhost:5433");
+}
 
-const files = readdirSync(dir)
-  .filter((f) => /^\d{3}_[\w-]+\.sql$/.test(f))
-  .sort();
+const NAME_RE = /^\d{3}_[\w-]+\.sql$/;
+const files = readdirSync(dir).filter((f) => NAME_RE.test(f)).sort();
+// A file that looks like a migration but does not match the naming rule was
+// skipped without a word (e.g. "1000_x.sql", or a dot in the slug) and never ran.
+const ignored = readdirSync(dir).filter((f) => f.endsWith(".sql") && !NAME_RE.test(f));
+if (ignored.length) {
+  console.error(`migrate: these .sql files do not match NNN_slug.sql and will NOT be applied: ${ignored.join(", ")}`);
+  if (cmd === "up" || cmd === "check") process.exitCode = 1;
+}
 
 const client = new Client({ connectionString: url });
 await client.connect();
@@ -77,6 +99,34 @@ try {
   if (cmd === "status") {
     console.log(`${files.length} migration(s) on disk · ${applied.size} in ledger · ${pending.length} pending`);
     for (const f of files) console.log(`  [${applied.has(f) ? "x" : " "}] ${f}`);
+  } else if (cmd === "check") {
+    if (pending.length) {
+      console.error(`${pending.length} migration(s) pending: ${pending.join(", ")}`);
+      if (args.includes("--log")) {
+        await client.query(
+          `INSERT INTO ingestion_runs (source, finished_at, status, rows_upserted, data_through, note)
+           VALUES ('migrations-pending', now(), 'failed', 0, (now() AT TIME ZONE 'utc')::date, $1)`,
+          [`${pending.length} migration(s) pending and NOT applied automatically: ${pending.join(", ")}. Deploy: pull, build, migrate, restart (docs/DEPLOY.md).`],
+        ).catch((e) => console.error(`  could not log to ingestion_runs: ${e.message}`));
+      }
+      process.exitCode = 1;
+    } else {
+      console.log("no pending migrations");
+      // A success row too, so an earlier "pending" failure clears from the
+      // Data-freshness panel once the deploy has been finished.
+      if (args.includes("--log")) {
+        await client.query(
+          `INSERT INTO ingestion_runs (source, finished_at, status, rows_upserted, data_through, note)
+           VALUES ('migrations-pending', now(), 'succeeded', 0, (now() AT TIME ZONE 'utc')::date, 'no pending migrations')`,
+        ).catch((e) => console.error(`  could not log to ingestion_runs: ${e.message}`));
+      }
+    }
+  } else if (cmd === "baseline" && !args.includes("--yes")) {
+    // Baseline marks migrations applied WITHOUT running them. On the wrong
+    // database that silently skips real changes, so it now needs --yes.
+    console.log(`baseline would mark ${pending.length} migration(s) applied WITHOUT running them:`);
+    for (const f of pending) console.log(`  ${f}`);
+    console.log("Nothing changed. Re-run with --yes if this database was just built from the current docs/SCHEMA.sql.");
   } else if (cmd === "baseline") {
     for (const f of pending) {
       await client.query(`INSERT INTO schema_migrations (filename, baseline) VALUES ($1, TRUE)`, [f]);
@@ -105,7 +155,7 @@ try {
     }
     if (process.exitCode !== 1) console.log(n ? `applied ${n} migration(s)` : "nothing pending");
   } else {
-    console.error(`unknown command: ${cmd} (use status | up | baseline)`);
+    console.error(`unknown command: ${cmd} (use status | up | check | baseline)`);
     process.exitCode = 2;
   }
 } finally {

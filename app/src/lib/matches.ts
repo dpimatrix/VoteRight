@@ -114,12 +114,17 @@ export async function matchesForRace(raceId: string, userId: string) {
     };
   });
 
-  // Insufficient sorts last (never punished with a low band, never hidden — S1.3);
-  // within a band tier, higher aggregate first.
+  // Insufficient sorts last (never punished with a low band, never hidden — S1.3).
+  // WITHIN a band the order is alphabetical by name (audit 2026-11-28, L9).
+  // It used to be "higher aggregate first": SCORING.md S1.1 says the raw
+  // score is never shown, and the aggregate is stripped before it reaches a
+  // client -- but ordering by it let anyone read the hidden ranking straight
+  // off the list. Two candidates in the same band are, by the published
+  // method, not distinguishable; alphabetical order claims nothing.
   results.sort(
     (a, b) =>
       OVERALL_ORDER[a.score.overall] - OVERALL_ORDER[b.score.overall] ||
-      b.score.aggregate - a.score.aggregate,
+      a.fullName.localeCompare(b.fullName, "en"),
   );
   return { priorities, results };
 }

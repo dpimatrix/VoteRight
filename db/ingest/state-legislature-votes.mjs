@@ -160,6 +160,13 @@ try {
           if (!dataThrough || votedAt > dataThrough) dataThrough = votedAt;
 
           const rollId = `os-vote-${voteEvent.id}`;
+          // OpenStates gives the motion text and a classification
+          // ("passage", "amendment", "committee-passage", ...). Both were
+          // dropped before, so a committee or amendment vote looked like a
+          // vote on the bill (audit db M8).
+          const motion = [voteEvent.motion_text, ...(voteEvent.motion_classification ?? []).map((c) => `[${c}]`)].filter(Boolean).join(" ");
+          const voteQuestion = motion ? motion.slice(0, 300) : null;
+          const chamber = voteEvent.organization?.classification ?? null; // 'upper' | 'lower'
           const title = `${bill.identifier}: ${bill.title}`.slice(0, 500);
           const sourceUrl = bill.openstates_url ?? `https://openstates.org/${slug}/bills/`;
 
@@ -180,10 +187,10 @@ try {
               continue;
             }
             const ins = await client.query(
-              `INSERT INTO voting_records (politician_id, jurisdiction_id, bill_external_id, bill_title, vote, voted_at, source_url)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
+              `INSERT INTO voting_records (politician_id, jurisdiction_id, bill_external_id, bill_title, vote, voted_at, source_url, vote_question, chamber)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                ON CONFLICT (politician_id, bill_external_id) DO NOTHING`,
-              [polId, state.jurisdictionId, rollId, title, vote, votedAt, sourceUrl],
+              [polId, state.jurisdictionId, rollId, title, vote, votedAt, sourceUrl, voteQuestion, chamber],
             );
             const added = ins.rowCount ?? 0;
             upserted += added;

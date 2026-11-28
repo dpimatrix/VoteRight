@@ -12,15 +12,15 @@
 INSERT INTO citations (id, url, archive_url, title, publisher, published_at) VALUES
  ('00000000-0000-4000-8000-000000001901',
   'https://www.montgomerycountymd.gov/government/legislative-branch/county-council/councilmembers',
-  'https://web.archive.org/web/2026/https://www.montgomerycountymd.gov/government/legislative-branch/county-council/councilmembers',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Councilmembers — official roster', 'Montgomery County, MD', '2026-07-18'),
  ('00000000-0000-4000-8000-000000001902',
   'https://bethesdamagazine.com/2025/12/09/former-moco-school-board-member-appointed-to-vacant-at-large-council-seat/',
-  'https://web.archive.org/web/2026/https://bethesdamagazine.com/2025/12/09/former-moco-school-board-member-appointed-to-vacant-at-large-council-seat/',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   'Council appoints Shebra Evans to at-large seat vacated by Gabe Albornoz (resigned 2025-12-01)', 'Bethesda Magazine', '2025-12-09'),
  ('00000000-0000-4000-8000-000000001903',
   'https://elections.maryland.gov/elections/2026/primary_results/gen_results_2026_by_county_16.html',
-  'https://web.archive.org/web/2026/https://elections.maryland.gov/elections/2026/primary_results/gen_results_2026_by_county_16.html',
+  NULL, -- archive_url: a real snapshot is captured later by db/archive-pending.mjs (never a hand-built Wayback URL)
   '2026 Gubernatorial Primary results — Montgomery County (unofficial as of 2026-07-18)', 'Maryland State Board of Elections', '2026-07-17');
 
 -- ── Officeholders (roster verified 2026-07-18) ─────────────────────────────

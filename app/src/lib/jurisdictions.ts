@@ -716,6 +716,13 @@ export interface StackedOffice {
   // case. Callers must gate on this flag before trusting a computed
   // next-election year.
   term_start_precise: boolean;
+  // Month (1-12) the current term started, from the same office_terms row.
+  // Needed because a term that starts in November/December began in its own
+  // ELECTION year (Montgomery County officials take office the first Monday
+  // of December), which shifts the next election by one year compared with a
+  // January start -- see nextElectionYear. Optional: older callers and test
+  // fixtures that predate it behave as before.
+  term_start_month?: number | null;
   // Officeholder thumbnail pilot (2026-08-14): name + re-hosted-local
   // photo_url (see PolAvatar.tsx) of the SAME officeholder term_start_year
   // describes -- null for any office with no ingested/hand-verified term
@@ -736,13 +743,51 @@ export interface StackedOffice {
   officeholder_party: string | null;
 }
 
-// The current 2-year election cycle this project's ballot copy is written
-// for -- see i18n.ts's on_ballot ("On your ballot in 2026") and
-// no_race_this_cycle, both hardcoded to the same year for the same reason:
-// bump this alongside those strings when the next cycle starts, not on its
-// own (see nextElectionYear's doc comment for why this constant exists at
-// all).
-export const CURRENT_CYCLE_YEAR = 2026;
+/* The current 2-year election cycle (audit 2026-11-28, M13).
+
+   This used to be a hard-coded `CURRENT_CYCLE_YEAR = 2026`, with the same
+   year typed into two translation strings. Nothing compared it with the
+   calendar, so after the 3 November 2026 general election the ballot page
+   would have gone on saying "On your ballot in 2026" until someone edited a
+   constant and two strings.
+
+   It is now derived from the date:
+     - the cycle year is the even year of the next (or just-held) federal
+       general election;
+     - general election day is the first Tuesday after the first Monday of
+       November (2 U.S.C. 7);
+     - the cycle stays on a just-held election for CYCLE_RESULTS_DAYS, the
+       period in which outcomes are recorded and winners' commitments become
+       promises, and then rolls to the next cycle by itself. During that
+       period the copy says the election "was held", not that it is "on your
+       ballot" (cycleElectionHasPassed).
+   "Election day is over" is judged in the westernmost US time zone, so the
+   switch never happens while polls are open anywhere in the country. */
+export const CYCLE_RESULTS_DAYS = 60;
+
+/** General election day of an even year, as a UTC-midnight Date. */
+export function generalElectionDay(year: number): Date {
+  const nov1Dow = new Date(Date.UTC(year, 10, 1)).getUTCDay(); // 0 = Sunday
+  const firstMonday = 1 + ((8 - nov1Dow) % 7);
+  return new Date(Date.UTC(year, 10, firstMonday + 1));
+}
+
+/** The moment election day has ended everywhere in the US (American Samoa, UTC-11). */
+function electionDayOverAt(year: number): number {
+  return generalElectionDay(year).getTime() + 24 * 3600_000 + 11 * 3600_000;
+}
+
+export function currentCycleYear(now: Date = new Date()): number {
+  const y = now.getUTCFullYear();
+  const even = y % 2 === 0 ? y : y + 1;
+  if (even === y && now.getTime() >= electionDayOverAt(y) + CYCLE_RESULTS_DAYS * 86_400_000) return y + 2;
+  return even;
+}
+
+/** True once the current cycle's general election day is over (results period). */
+export function cycleElectionHasPassed(now: Date = new Date()): boolean {
+  return now.getTime() >= electionDayOverAt(currentCycleYear(now));
+}
 
 /** Every elected seat in the user's jurisdiction stack, deepest (most local)
     jurisdiction first. */
@@ -757,17 +802,23 @@ export async function ballotForJurisdiction(jurisdictionId: string): Promise<Sta
      )
      SELECT o.id, o.title, o.level, o.seat_count, o.term_length_years,
             r.id AS race_id, r.seats_elected,
-            ot.term_start_year, COALESCE(ot.term_start_precise, false) AS term_start_precise,
+            ot.term_start_year, ot.term_start_month, COALESCE(ot.term_start_precise, false) AS term_start_precise,
             ot.officeholder_name, ot.officeholder_photo_url, ot.officeholder_party,
             s.ocd_id AS jurisdiction_id, s.name AS jurisdiction_name, s.depth
        FROM stack s
        JOIN offices o ON o.jurisdiction_id = s.ocd_id AND o.is_elected
+       -- Only races of the current cycle or later (audit M13): a race from a
+       -- finished cycle no longer makes a seat "tracked" once the cycle has
+       -- rolled over. Before this, any race row for the office counted forever.
        LEFT JOIN races r ON r.office_id = o.id
+            AND r.election_cycle_id IN (
+              SELECT ec.id FROM election_cycles ec WHERE EXTRACT(YEAR FROM ec.election_date) >= $2)
        LEFT JOIN LATERAL (
          -- The single most recent office_terms row for this office (not
          -- just MAX(term_start) -- term_start_precise/officeholder_* need
          -- to come from THAT SAME row, not an unrelated aggregate).
          SELECT EXTRACT(YEAR FROM ot.term_start)::int AS term_start_year,
+                EXTRACT(MONTH FROM ot.term_start)::int AS term_start_month,
                 ot.term_start_precise,
                 p.full_name AS officeholder_name, p.photo_url AS officeholder_photo_url, p.party AS officeholder_party
            FROM office_terms ot JOIN politicians p ON p.id = ot.politician_id
@@ -776,7 +827,7 @@ export async function ballotForJurisdiction(jurisdictionId: string): Promise<Sta
           LIMIT 1
        ) ot ON true
       ORDER BY s.depth, o.level, o.title`,
-    [jurisdictionId],
+    [jurisdictionId, currentCycleYear()],
   );
   return rows as StackedOffice[];
 }
@@ -787,8 +838,18 @@ export async function ballotForJurisdiction(jurisdictionId: string): Promise<Sta
     election happens the year BEFORE the new term's inauguration/start
     date, not the same year). Null in, null out -- a seat with no ingested
     term (never guess a real officeholder's election year from nothing). */
-export function nextElectionYear(termStartYear: number | null, termLengthYears: number): number | null {
-  return termStartYear === null ? null : termStartYear + termLengthYears - 1;
+export function nextElectionYear(
+  termStartYear: number | null,
+  termLengthYears: number,
+  // Month (1-12) the term started, when known precisely. A term that began in
+  // November or December began in its own election year, so the next election
+  // is a full term later, not "one year before the next inauguration"
+  // (audit M13: the January-only formula gave a year too early for such
+  // seats). Omitted or null keeps the January formula.
+  termStartMonth: number | null = null,
+): number | null {
+  if (termStartYear === null) return null;
+  return termStartMonth !== null && termStartMonth >= 11 ? termStartYear + termLengthYears : termStartYear + termLengthYears - 1;
 }
 
 export interface UserResidence {

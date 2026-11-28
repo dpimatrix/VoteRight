@@ -25,8 +25,10 @@ for data ops. Before any real data:
   records applied migrations in a `schema_migrations` table and applies pending ones in
   order, transactionally where possible.
 - `docs/SCHEMA.sql` stays as the *canonical full schema* for fresh databases; each change
-  now lands in BOTH a migration file and SCHEMA.sql (CI check later: fresh-apply equals
-  migrated result).
+  now lands in BOTH a migration file and SCHEMA.sql. CI builds a database from
+  SCHEMA.sql + the dev seed on every push and runs the integration tests against it
+  (the `database` job, added 2026-11-28 after an audit found the file could no longer
+  build a database at all).
 - Runbook: migrations run against Neon **before** the code that needs them deploys
   (the PR #4 lesson, systematized).
 

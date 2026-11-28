@@ -591,3 +591,19 @@ INSERT INTO privacy_requests (id, user_id, request_type, details, status, receiv
  ('00000000-0000-4000-8000-000000000fa1', '00000000-0000-4000-8000-000000000a02', 'access',
   'Please send me everything you hold about my participation.', 'received',
   now() - interval '3 days', now() + interval '42 days');
+
+-- ── Demo content is pre-approved ──
+-- Since migrations 114 and 116 every new campaign and proposal starts
+-- 'pending' (visible to its author only) until a moderator approves it. The
+-- fictional demo rows above are approved here so a fresh dev database shows
+-- them. The politician-targeted demo campaign gets a (fictional) source first:
+-- such a campaign cannot be public without one.
+INSERT INTO citations (id, url, title, publisher)
+VALUES ('00000000-0000-4000-8000-000000000815', 'https://council-archive.example/2025-hours', 'council-archive.example', 'council-archive.example')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO campaign_citations (campaign_id, citation_id)
+SELECT c.id, '00000000-0000-4000-8000-000000000815' FROM accountability_campaigns c
+ WHERE c.target_type = 'politician'
+   AND NOT EXISTS (SELECT 1 FROM campaign_citations cc WHERE cc.campaign_id = c.id);
+UPDATE accountability_campaigns SET moderation_status = 'approved', moderated_by = 'seed', moderated_at = now();
+UPDATE issue_proposals SET moderation_status = 'approved', moderated_by = 'seed', moderated_at = now();

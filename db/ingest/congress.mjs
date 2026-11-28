@@ -450,6 +450,25 @@ try {
         AND o.jurisdiction_id = ANY($1) AND NOT (p.bioguide_id = ANY($2))`,
     [coveredStateOcdIds, [...seenBioguideIds]],
   );
+  // Audit 2026-11-28 (db M9): this pass had no sanity check. If the API
+  // answered 200 with a short or empty page, everyone it left out was marked
+  // as having left office, and the next good run could not undo it (it
+  // re-inserts terms with ON CONFLICT DO NOTHING, leaving the wrongly closed
+  // term closed). Now: if this run would retire more than 10% of the current
+  // roster in scope (and more than 5 people), nothing is retired and the run
+  // fails so a person can look. After a real election, when that many seats
+  // do change, re-run once with --allow-mass-retire.
+  const inScope = await client.query(`SELECT count(*)::int AS n FROM politicians p JOIN offices o ON o.id = p.current_office_id WHERE p.bioguide_id IS NOT NULL AND o.level = 'federal' AND o.jurisdiction_id = ANY($1)`, [coveredStateOcdIds]);
+  const rosterSize = inScope.rows[0].n;
+  const retireLimit = Math.max(5, Math.ceil(rosterSize * 0.1));
+  if (retire.rows.length > retireLimit && !process.argv.includes("--allow-mass-retire")) {
+    throw new Error(
+      `congress roster: refusing to retire ${retire.rows.length} of ${rosterSize} current members in one run (limit ${retireLimit}). ` +
+        `The source probably returned an incomplete roster. Nothing was retired. If this turnover is real, re-run with --allow-mass-retire.`,
+    );
+  }
+  await client.query("BEGIN");
+  try {
   for (const row of retire.rows) {
     await client.query(`UPDATE politicians SET current_office_id = NULL WHERE id = $1`, [row.id]);
     await client.query(
@@ -457,6 +476,11 @@ try {
       [row.current_office_id, row.id],
     );
     console.log(`retired: ${row.full_name} (${row.bioguide_id}) no longer in the current roster`);
+  }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
   }
 
   // Batched photo pass, after the main roster loop -- see neededPhotos'

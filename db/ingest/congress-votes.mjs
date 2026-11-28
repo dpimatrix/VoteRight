@@ -198,6 +198,12 @@ try {
     const res = await fetchWithRetry(u);
     const body = await res.json();
     const members = body.houseRollCallVoteMemberVotes?.results ?? [];
+    // What the House was actually voting on ("On Passage", "On Motion to
+    // Recommit", ...). Stored so a procedural yea is never read as support
+    // for the bill (audit db M8). Field names vary by endpoint version, so
+    // several are tried; NULL when the source gives none.
+    const voteQuestion =
+      body.houseRollCallVoteMemberVotes?.voteQuestion ?? rc.voteQuestion ?? rc.voteType ?? body.houseRollCallVoteMemberVotes?.voteType ?? null;
 
     for (const m of members) {
       const polId = byBioguide.get(m.bioguideID);
@@ -211,10 +217,10 @@ try {
         continue;
       }
       const ins = await client.query(
-        `INSERT INTO voting_records (politician_id, jurisdiction_id, bill_external_id, bill_title, vote, voted_at, source_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO voting_records (politician_id, jurisdiction_id, bill_external_id, bill_title, vote, voted_at, source_url, vote_question, chamber)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'house')
          ON CONFLICT (politician_id, bill_external_id) DO NOTHING`,
-        [polId, JURISDICTION, rollId, title, vote, votedAt, sourceUrl],
+        [polId, JURISDICTION, rollId, title, vote, votedAt, sourceUrl, voteQuestion ? String(voteQuestion).slice(0, 300) : null],
       );
       upserted += ins.rowCount ?? 0;
     }

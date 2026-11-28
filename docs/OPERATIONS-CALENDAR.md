@@ -39,10 +39,10 @@ that closes "on time" isn't mistaken for a manual action.
 
 | What | Automated? | Mechanism |
 |---|---|---|
-| Database backup (grandfather-father-son retention, self-pruning) | **Automated** | `backup-db.timer`, 03:00 ET |
+| Database backup (grandfather-father-son retention, self-pruning; encrypted once `BACKUP_AGE_RECIPIENT` is set; each run logged as `backup-db` in the Data freshness panel) | **Automated** | `backup-db.timer`, 03:00 ET |
 | Debate-media backup (every 6 hours, so technically 4×/day) | **Automated** | `backup-media.timer`, 00/06/12/18:00 |
 | Coverage-alert watchdog (emails admins when a Pending seat flips to Tracked) | **Automated** | `notify-coverage-changes.timer`, 04:00 |
-| Audit-checkpoint commit + push (`signed_actions` chain head → `docs/audit-checkpoints/`) | **Automated** | `checkpoint-and-publish.sh` via crontab, 06:00 UTC |
+| Audit-checkpoint commit + push (`signed_actions` chain head → `docs/audit-checkpoints/`). Since 2026-11-28 it first runs `db/verify-chain.mjs`: the chain is recomputed and every checkpoint already published is compared with the database. A mismatch stops the job and shows as a failed `checkpoint-publish` tile -- treat that as an incident, not a glitch | **Automated** | `checkpoint-and-publish.sh` via crontab, 06:00 UTC |
 | Production smoke test against the live site | **Automated** | `.github/workflows/prod-smoke.yml`, 08:17 ET |
 | **Off-VPS backup pull** (copies the VPS's own backups to this Windows machine — the one layer that survives total VPS/disk loss) | **Manual — Owner** (not yet automated; `windows-pull-backups.ps1` exists but is **not currently registered in Task Scheduler** on this machine, confirmed live) | Run `powershell -File db/backup/windows-pull-backups.ps1` yourself, or finish the one-time Task Scheduler setup in that script's own header so this line moves to Automated |
 | **Argument moderation queue** (`/admin/moderation`) — content sits unpublished until reviewed; this is the one queue with a real-time user-facing cost to leaving it unattended | **Manual — Owner** | Clear anything pending; also glance at reported threads on the same screen |
@@ -53,7 +53,9 @@ that closes "on time" isn't mistaken for a manual action.
 | What | Automated? | Mechanism |
 |---|---|---|
 | Nationwide vote + candidate-filing ingestion (Congress House+Senate votes, MD+VA state legislature votes, MD general candidates, VA federal candidates) | **Automated** | `nationwide-ingest-and-log.timer`, Saturdays 10:00 |
-| Montgomery-area ingestion (council votes, migrations auto-applied, council-sponsorships ×5: Montgomery/PG/Fairfax/Arlington/DC) | **Automated** | `db/ingest-and-log.sh` via crontab, Wednesdays 11:00 UTC |
+| Montgomery-area ingestion (council votes, council-sponsorships ×5: Montgomery/PG/Fairfax/Arlington/DC, then real Wayback captures for citations that have none). **Migrations are no longer applied by this job** (2026-11-28): it only checks, and with anything pending it stops and shows a failed `migrations-pending` tile -- finish the deploy | **Automated** | `db/ingest-and-log.sh` via crontab, Wednesdays 11:00 UTC |
+| **Campaign and proposal review** (`/admin/accountability`, `/admin/moderation`) — since 2026-11-28 a new accountability campaign or debate proposal is visible only to its author until approved here | **Manual — Owner** | Check both at least twice a week; a campaign that names an official needs a working source link before it can be approved |
+| **Payments held for review** (`/admin/payments`) — a verification payment from a card that already verified two other people | **Manual — Owner** | Release if plausible (a third adult in a household); otherwise refund in Stripe |
 | **Vote → position coding** (`/admin/positions`) — turning the week's freshly-ingested roll calls into scored, cited positions | **Manual — Owner** | This is deliberate, judgment-by-judgment human work (never batch-inferred) — budget real time weekly, right after Saturday's ingest run lands |
 | **Position-coding confirmation queue** (`/admin/coding`) — confirming/rejecting model-suggested codings | **Manual — Owner** | |
 | **Priority topics & axes review queue** (`/admin/priority-axes`) — anything draft/in-review | **Manual — Owner** | |
@@ -80,6 +82,8 @@ that closes "on time" isn't mistaken for a manual action.
 | What | Automated? | Mechanism |
 |---|---|---|
 | Bias-audit sampling + acceptance gates | **Manual — Owner** | Per `docs/SCORING.md` |
+| **Backup restore drill** — restore one database dump into a throwaway PostgreSQL and compare row counts with production. **No restore has been recorded yet (as of 2026-11-28)**; until one has, the backups are unproven | **Manual — Owner** | Steps in `db/backup/README.md` ("Testing a restore"). Record the date and counts on this line each time: _last drill: never_ |
+| **Chain verification, on demand** — the same check the daily checkpoint job runs | **Manual — Owner** | `node db/verify-chain.mjs` on the VPS |
 | Post-launch legal-cadence items | **Manual — Owner** | Per `docs/COUNSEL-REVIEW.md`'s own table |
 | **Admin accounts audit** (`/admin/admin-accounts`) — confirm every granted screen still makes sense, especially if more than one admin ever exists | **Manual — Owner** | Cheap insurance even solo; the real payoff is once a second person has an account |
 | Coverage-expansion checklist — re-run **every time** a new jurisdiction tier is added (new state, new office type, new region), not on a calendar | **Manual — Owner** | `docs/DATA-OPS.md` §8's own table — roster existing ≠ evidence pipeline existing |

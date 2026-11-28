@@ -11,3 +11,15 @@
 # one) doesn't need its own copy of the same rule, and neither does the
 # next one.
 **/node_modules
+
+# Database dumps, backup folders and backup keys must never be committed
+# (audit 2026-11-28, db L10): a dump downloaded here for a restore test holds
+# every voter's data, and one broad `git add` would publish it.
+*.dump
+*.dump.age
+*.sql.gz
+*.pgdump
+backups/
+pull-log.txt
+*.key
+.voteright-backup.psd1

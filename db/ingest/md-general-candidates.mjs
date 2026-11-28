@@ -81,6 +81,7 @@
 // Usage: node db/ingest/md-general-candidates.mjs [--url=<postgres url>]
 
 import { createRequire } from "node:module";
+import { decodeText, matchIncumbent } from "./name-match.mjs";
 const require = createRequire(new URL("../../app/package.json", import.meta.url));
 const { Client } = require("pg");
 
@@ -97,7 +98,8 @@ async function fetchWithRetry(u, attempts = 4) {
     try {
       const res = await fetch(u, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error(`${res.status}`);
-      return await res.text();
+      // Not res.text(): that assumes UTF-8 (audit db L8; see decodeText).
+      return decodeText(await res.arrayBuffer());
     } catch (e) {
       if (i === attempts) throw e;
       const wait = 1500 * i;
@@ -298,13 +300,25 @@ try {
     // common). Real bug caught live: "Johnny Olszewski" (roster) vs
     // 'John "Johnny O" Olszewski, Jr.' (ballot) -- the ballot name's own
     // last token is "Jr.", which never matches anything.
-    const nameMatches = incumbents.rows.filter((r) => {
-      const lastToken = r.full_name.trim().split(/\s+/).pop().toLowerCase();
-      return lastToken && fullName.toLowerCase().includes(lastToken);
-    });
+    // Audit 2026-11-28 (db H4): whole-token surname AND agreeing given name --
+    // see name-match.mjs for the substring bug this replaces ("Kathleen"
+    // contains "lee"). A ballot name that shares an incumbent's surname but
+    // not the given name is never merged and never auto-created: it could be
+    // the incumbent under a nickname, or a relative. A person decides.
+    const verdicts = incumbents.rows.map((r) => ({ r, v: matchIncumbent(r.full_name, fullName) }));
+    const nameMatches = verdicts.filter((x) => x.v === "match");
     if (nameMatches.length === 1) {
       stats.matchedIncumbent += 1;
-      return nameMatches[0].id;
+      return nameMatches[0].r.id;
+    }
+    const surnameOnly = verdicts.filter((x) => x.v === "surname_only");
+    if (nameMatches.length > 1 || surnameOnly.length > 0) {
+      const exactFirst = await client.query(`SELECT id FROM politicians WHERE lower(full_name) = lower($1)`, [fullName]);
+      if (exactFirst.rowCount !== 1) {
+        stats.ambiguousSkipped += 1;
+        ambiguousLog.push(`${fullName} (shares a surname with current officeholder ${(nameMatches[0] ?? surnameOnly[0]).r.full_name}; given name not confirmed)`);
+        return null;
+      }
     }
     const exact = await client.query(`SELECT id, party FROM politicians WHERE lower(full_name) = lower($1)`, [fullName]);
     if (exact.rowCount === 1) { stats.matchedExactName += 1; return exact.rows[0].id; }
@@ -363,7 +377,31 @@ try {
         console.log(`  ...${rowsProcessed}/${rows.length} rows processed`);
       }
       stats.rowsSeen += 1;
-      if (row["Candidate Status"] !== "Active") { stats.notActive += 1; continue; }
+      if (row["Candidate Status"] !== "Active") {
+        stats.notActive += 1;
+        // Audit db M11: a candidate who withdrew or was disqualified AFTER
+        // being ingested used to stay 'active' on VoteRight through the
+        // election -- nothing ever updated candidacies.status. Only an
+        // unambiguous match is changed (exact name, exactly one active
+        // candidacy in that race); anything else is left for a person.
+        const wResolved = resolveTitle(row);
+        const wOffice = wResolved ? await lookupOffice(wResolved.jurisdictionId, wResolved.title) : null;
+        if (wOffice) {
+          const upd = await client.query(
+            `UPDATE candidacies cd SET status = 'withdrawn'
+              WHERE cd.status = 'active'
+                AND cd.race_id = (SELECT id FROM races WHERE election_cycle_id = $1 AND office_id = $2)
+                AND cd.politician_id IN (SELECT id FROM politicians WHERE lower(full_name) = lower($3))
+                AND (SELECT count(*) FROM politicians WHERE lower(full_name) = lower($3)) = 1`,
+            [electionCycleId, wOffice.id, mainCandidateName(row)],
+          );
+          if (upd.rowCount) {
+            stats.withdrawn = (stats.withdrawn ?? 0) + upd.rowCount;
+            console.log(`  withdrawn: ${mainCandidateName(row)} (source status: ${row["Candidate Status"]})`);
+          }
+        }
+        continue;
+      }
       const resolved = resolveTitle(row);
       if (!resolved) { stats.unmatchedOffice += 1; continue; }
       const office = await lookupOffice(resolved.jurisdictionId, resolved.title);

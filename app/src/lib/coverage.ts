@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { CURRENT_CYCLE_YEAR } from "./jurisdictions";
+import { currentCycleYear } from "./jurisdictions";
 
 /* Race/candidate coverage tracking (docs/BACKLOG.md, 2026-08-23 entry).
    Two genuinely different problems, kept separate per that entry's own
@@ -61,7 +61,7 @@ export async function pendingCoverageGaps(): Promise<PendingSeat[]> {
         )
       GROUP BY o.id, o.title, j.name, o.level
       ORDER BY viewer_count DESC, j.name, o.title`,
-    [CURRENT_CYCLE_YEAR],
+    [currentCycleYear()],
   );
   return rows.map((r) => ({
     officeId: r.office_id,

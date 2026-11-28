@@ -1,7 +1,12 @@
 -- VoteRight relational schema (PostgreSQL)
 -- See ARCHITECTURE.md Section 5 for design rationale.
 -- Requires: PostgreSQL 15+ (UNIQUE NULLS NOT DISTINCT); CREATE EXTENSION IF NOT EXISTS pgcrypto; -- for gen_random_uuid()
--- Requires: CREATE EXTENSION IF NOT EXISTS pg_trgm; -- for accountability_campaigns' duplicate-detection similarity search (migration 089)
+-- Extensions are created here (they used to be mentioned only in comments, so a
+-- fresh database failed at the first gin_trgm_ops index -- audit 2026-11-28, db H3).
+--   pgcrypto: gen_random_uuid() on PostgreSQL < 13 (built in from 13 on; harmless there)
+--   pg_trgm:  accountability_campaigns' duplicate-detection similarity search (migration 089)
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- ══════════════════════════════════════════════════════════════
 -- GEOGRAPHY & OFFICES
@@ -63,17 +68,6 @@ CREATE TABLE races (
     seats_elected       SMALLINT NOT NULL DEFAULT 1,    -- how many candidacies can end 'won': 4 for the at-large Council contest
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),  -- migration 097 -- lets the coverage-alert watchdog find newly-tracked seats
     UNIQUE (election_cycle_id, office_id)
-);
-
--- Race/candidate coverage tracking, prioritization signal (migration 091) --
--- which Pending seats (an elected office with no races row this cycle)
--- real address-verified residents actually view. One row per (office,
--- user, day); ON CONFLICT DO NOTHING on repeat same-day visits.
-CREATE TABLE pending_seat_views (
-    office_id  UUID NOT NULL REFERENCES offices(id),
-    user_id    UUID NOT NULL REFERENCES users(id),
-    viewed_on  DATE NOT NULL DEFAULT CURRENT_DATE,
-    PRIMARY KEY (office_id, user_id, viewed_on)
 );
 
 -- incumbency is a join table, not a singular column on races — a multi-seat at-large
@@ -138,6 +132,19 @@ CREATE TABLE users (
     locale                  TEXT NOT NULL DEFAULT 'en',
     deleted_at              TIMESTAMPTZ,              -- MODPA deletion request: row is pseudonymized (auth_id tombstoned, display_name/email_hash cleared), not physically removed — see ARCHITECTURE.md Section 10
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- (Moved below `users`: this table references users(id), and a foreign key
+-- cannot point at a table that does not exist yet -- audit 2026-11-28, db H3.)
+-- Race/candidate coverage tracking, prioritization signal (migration 091) --
+-- which Pending seats (an elected office with no races row this cycle)
+-- real address-verified residents actually view. One row per (office,
+-- user, day); ON CONFLICT DO NOTHING on repeat same-day visits.
+CREATE TABLE pending_seat_views (
+    office_id  UUID NOT NULL REFERENCES offices(id),
+    user_id    UUID NOT NULL REFERENCES users(id),
+    viewed_on  DATE NOT NULL DEFAULT CURRENT_DATE,
+    PRIMARY KEY (office_id, user_id, viewed_on)
 );
 
 CREATE TABLE voter_priorities (
@@ -1264,16 +1271,26 @@ ALTER TABLE accountability_campaign_supports ADD COLUMN signed_action_id UUID RE
 CREATE TABLE action_context_log (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
-    action_type     TEXT NOT NULL CHECK (action_type IN ('address_verification', 'second', 'call_the_question', 'referendum_ballot')),
+    -- Full list as of migration 119. ('thread_report' has been written by the app
+    -- since migration 093 but was missing from this file.)
+    action_type     TEXT NOT NULL CONSTRAINT action_context_log_action_type_check CHECK (action_type IN
+                      ('address_verification','second','call_the_question','thread_report','referendum_ballot',
+                       'accountability_support','payment_verification')),
     context_hash    TEXT,                                   -- hashed IP+User-Agent, same convention as signed_actions/user_key_events above
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX idx_action_context_log_lookup ON action_context_log (context_hash, action_type, created_at);
 
 CREATE TABLE anomaly_flags (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
-    action_type     TEXT NOT NULL CHECK (action_type IN ('address_verification', 'second', 'call_the_question', 'referendum_ballot')),
-    reason          TEXT NOT NULL CHECK (reason IN ('ip_velocity', 'geo_mismatch')),
+    action_type     TEXT NOT NULL CONSTRAINT anomaly_flags_action_type_check CHECK (action_type IN
+                      ('address_verification','second','call_the_question','thread_report','referendum_ballot',
+                       'accountability_support','payment_verification')),
+    -- 'shared_payment_method' (migration 119): a payment held because its card or
+    -- bank account had already verified other identities.
+    reason          TEXT NOT NULL CONSTRAINT anomaly_flags_reason_check CHECK (reason IN
+                      ('ip_velocity','geo_mismatch','shared_payment_method')),
     detail          TEXT,
     context_hash    TEXT,
     related_id      UUID,
@@ -1281,6 +1298,7 @@ CREATE TABLE anomaly_flags (
     reviewed_action TEXT CHECK (reviewed_action IN ('dismissed', 'confirmed_ok', 'user_flagged_for_review')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX idx_anomaly_flags_unreviewed ON anomaly_flags (created_at) WHERE reviewed_at IS NULL;
 
 -- Payment-as-verification (migration 085, 2026-08-19). Originally
 -- multi-gateway (Stripe + Authorize.Net) -- see that migration's header
@@ -1311,6 +1329,7 @@ CREATE TABLE payment_settings (
     donation_webhook_secret     TEXT,
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+INSERT INTO payment_settings (id) VALUES (1);
 
 -- Donor record-keeping (migration 101) -- see that migration's own
 -- comment for why this exists despite the donation checkout flow itself
@@ -1348,6 +1367,12 @@ CREATE TABLE payment_verifications (
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
     verified_at             TIMESTAMPTZ
 );
+-- A gateway transaction can be recorded only once.
+CREATE UNIQUE INDEX idx_payment_verifications_gateway_txn ON payment_verifications (gateway, gateway_transaction_id) WHERE gateway_transaction_id IS NOT NULL;
+CREATE INDEX idx_payment_verifications_user ON payment_verifications (user_id, created_at DESC);
+-- The admin reconciliation queue: pending checks only.
+CREATE INDEX idx_payment_verifications_pending_check
+    ON payment_verifications (created_at) WHERE method = 'check' AND status = 'pending';
 
 -- Per-admin accounts + per-screen access (migration 086, 2026-08-19).
 -- Replaces the single shared ADMIN_TOTP_SECRET model -- see
@@ -1380,12 +1405,17 @@ CREATE TABLE subscription_plans (
     stripe_price_id TEXT,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+INSERT INTO subscription_plans (tier, display_name, price_display) VALUES
+    ('supporter', 'Supporter', '$4/mo'),
+    ('patron', 'Civic Patron', '$12/mo'),
+    ('champion', 'Civic Champion', '$40/mo');
 
 CREATE TABLE subscription_settings (
     id                    INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     stripe_webhook_secret TEXT,
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+INSERT INTO subscription_settings (id) VALUES (1);
 
 -- Champion-tier bulk/API access (§14.1). One active key per user in
 -- practice (application-enforced); raw key shown once, only its hash
@@ -1398,6 +1428,7 @@ CREATE TABLE api_keys (
     last_used_at TIMESTAMPTZ,
     revoked_at   TIMESTAMPTZ
 );
+CREATE INDEX idx_api_keys_user ON api_keys (user_id) WHERE revoked_at IS NULL;
 
 -- Admin operational alerts + Priority-Wishes (migration 097, 2026-09-03).
 -- Single global watermark for the coverage-alert watchdog script --
@@ -1499,3 +1530,147 @@ CREATE INDEX idx_signed_actions_seq ON signed_actions(seq DESC);
 CREATE INDEX priority_wishes_pending_idx ON priority_wishes (created_at) WHERE status = 'pending';
 CREATE INDEX priority_wishes_approved_undrafted_idx ON priority_wishes (created_at)
   WHERE status = 'approved' AND linked_axis_id IS NULL;
+
+-- ══════════════════════════════════════════════════════════════
+-- AUDIT HARDENING (migrations 116-120, 2026-11-28)
+-- Kept together, as ALTERs, so this section reads the same as the migrations
+-- that produced it. Each block names its migration; the reasoning lives there.
+-- ══════════════════════════════════════════════════════════════
+
+-- ── 116: debate moderation, acting moderator, per-household cap ──
+ALTER TABLE issue_proposals
+    ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (moderation_status IN ('pending','approved','removed')),
+    ADD COLUMN moderated_by TEXT,
+    ADD COLUMN moderated_at TIMESTAMPTZ;
+CREATE INDEX idx_issue_proposals_moderation ON issue_proposals (moderation_status);
+
+ALTER TABLE arguments
+    ADD COLUMN moderated_by TEXT,
+    ADD COLUMN moderated_at TIMESTAMPTZ;
+
+ALTER TABLE verification_records
+    ADD COLUMN address_hash TEXT;            -- HMAC of the geocoder's matched address; never the address
+CREATE INDEX idx_verification_records_address_hash
+    ON verification_records (address_hash, verified_at) WHERE address_hash IS NOT NULL;
+
+-- ── 117: guardrails enforced by the database ──
+-- Append-only history. A migration that must correct history can run
+-- SET LOCAL voteright.allow_history_edit = 'on' inside its own transaction.
+CREATE FUNCTION forbid_history_edit() RETURNS trigger AS $$
+BEGIN
+  IF current_setting('voteright.allow_history_edit', true) = 'on' THEN
+    RETURN COALESCE(NEW, OLD);
+  END IF;
+  RAISE EXCEPTION '% is append-only: % is not allowed', TG_TABLE_NAME, TG_OP;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER promise_status_events_append_only
+    BEFORE UPDATE OR DELETE ON promise_status_events
+    FOR EACH ROW EXECUTE FUNCTION forbid_history_edit();
+CREATE TRIGGER integrity_flag_status_events_append_only
+    BEFORE UPDATE OR DELETE ON integrity_flag_status_events
+    FOR EACH ROW EXECUTE FUNCTION forbid_history_edit();
+CREATE TRIGGER commentator_status_events_append_only
+    BEFORE UPDATE OR DELETE ON commentator_status_events
+    FOR EACH ROW EXECUTE FUNCTION forbid_history_edit();
+CREATE TRIGGER signed_actions_append_only
+    BEFORE UPDATE OR DELETE ON signed_actions
+    FOR EACH ROW EXECUTE FUNCTION forbid_history_edit();
+
+-- The chain cannot fork.
+CREATE UNIQUE INDEX idx_signed_actions_seq_unique ON signed_actions (seq);
+CREATE UNIQUE INDEX idx_signed_actions_prev_hash ON signed_actions (prev_hash) WHERE prev_hash IS NOT NULL;
+
+-- A coding can only be usable for scoring when its position carries a citation.
+ALTER TABLE position_codings
+    ADD COLUMN coded_by TEXT,
+    ADD COLUMN confirmed_by TEXT,
+    ADD COLUMN confirmed_at TIMESTAMPTZ;
+
+CREATE FUNCTION position_codings_require_citation() RETURNS trigger AS $$
+BEGIN
+  IF (NEW.coding_method = 'staff' OR NEW.confirmed_by_human)
+     AND NOT EXISTS (SELECT 1 FROM politician_positions p
+                      WHERE p.id = NEW.position_id AND p.citation_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'coding % cannot be usable for scoring: its position has no citation', NEW.id;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER position_codings_require_citation_trg
+    BEFORE INSERT OR UPDATE OF coding_method, confirmed_by_human, position_id ON position_codings
+    FOR EACH ROW EXECUTE FUNCTION position_codings_require_citation();
+
+CREATE FUNCTION politician_positions_keep_citation() RETURNS trigger AS $$
+BEGIN
+  IF NEW.citation_id IS NULL AND OLD.citation_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM position_codings c WHERE c.position_id = NEW.id AND c.usable_for_scoring) THEN
+    RAISE EXCEPTION 'position % has scoring codings and cannot lose its citation', NEW.id;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER politician_positions_keep_citation_trg
+    BEFORE UPDATE OF citation_id ON politician_positions
+    FOR EACH ROW EXECUTE FUNCTION politician_positions_keep_citation();
+
+-- A promise status change other than the opening 'pending' needs a source.
+ALTER TABLE promise_status_events
+    ADD CONSTRAINT promise_status_events_cited
+    CHECK (status = 'pending' OR citation_id IS NOT NULL);
+
+-- The mandate publish gate compares real numbers, and the threshold is never 0.
+ALTER TABLE voter_mandates
+    ADD CONSTRAINT voter_mandates_threshold_positive CHECK (publish_threshold_pct > 0);
+ALTER TABLE voter_mandates
+    ADD CONSTRAINT voter_mandates_threshold_met
+    CHECK (NOT meets_publish_threshold
+           OR (turnout_pct_of_registered IS NOT NULL
+               AND turnout_pct_of_registered >= publish_threshold_pct));
+
+-- archive_url is a real, timestamped Wayback capture or NULL.
+ALTER TABLE citations
+    ADD CONSTRAINT citations_archive_is_snapshot
+    CHECK (archive_url IS NULL OR archive_url ~ '^https://web\.archive\.org/web/[0-9]{14}/');
+
+-- One county row per FIPS pair (migration 112 shipped a wrong code unnoticed).
+CREATE UNIQUE INDEX idx_jurisdictions_county_fips
+    ON jurisdictions (state_fips, county_fips) WHERE level = 'county';
+
+-- ── 118: admin sign-in ──
+ALTER TABLE admin_accounts
+    ADD COLUMN password_hash TEXT,                    -- scrypt; NULL = must set one at next sign-in
+    ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN locked_until TIMESTAMPTZ,
+    ADD COLUMN last_totp_step BIGINT,                 -- a code is single-use
+    ADD COLUMN sessions_valid_after TIMESTAMPTZ;      -- sign-out invalidates earlier sessions
+
+-- ── 119: payment abuse controls ──
+ALTER TABLE payment_verifications
+    ADD COLUMN method_fingerprint_hash TEXT,   -- HMAC of Stripe's card/bank fingerprint
+    ADD COLUMN hold_reason TEXT,               -- set when a succeeded payment did NOT promote the user
+    ADD COLUMN released_by TEXT,
+    ADD COLUMN released_at TIMESTAMPTZ;
+CREATE INDEX idx_payment_verifications_fingerprint
+    ON payment_verifications (method_fingerprint_hash) WHERE method_fingerprint_hash IS NOT NULL;
+
+-- ── 120: visitor sessions ──
+-- The session id (cookie on the web, header in the app) is stored only as a
+-- SHA-256; users.auth_id no longer holds it. Revocable; idle sessions expire.
+CREATE TABLE user_sessions (
+    session_hash  TEXT PRIMARY KEY,            -- 'h:' || hex(sha256(session id)); never the id itself
+    user_id       UUID NOT NULL REFERENCES users(id),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revoked_at    TIMESTAMPTZ
+);
+CREATE INDEX idx_user_sessions_user ON user_sessions (user_id);
+
+-- ── 121: what a vote was on ──
+-- A roll call tied to a bill is not always a vote on the bill: it can be a
+-- motion to table or recommit, cloture, an amendment or a rule. NULL = the
+-- source gives no question (or the row predates this column).
+ALTER TABLE voting_records
+    ADD COLUMN vote_question TEXT,
+    ADD COLUMN chamber TEXT;

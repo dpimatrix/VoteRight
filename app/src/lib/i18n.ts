@@ -17,7 +17,9 @@ const DICT = {
     judicial: "Different treatment",
     jud_note:
       "Judges can’t campaign on issues, so this seat gets background and bar evaluations — never a match score.",
-    on_ballot: "On your ballot in 2026",
+    // {year} comes from currentCycleYear() -- never a year typed in here (audit M13).
+    on_ballot: "On your ballot in {year}",
+    on_ballot_past: "Election held in {year}",
     off_cycle: "Not this cycle",
     next_election_note: "Next election: %s",
     set_prios: "Set my priorities",
@@ -470,7 +472,7 @@ const DICT = {
     ballot_stack: "Your address elects seats in",
     ballot_addr_note:
       "City addresses (e.g., Rockville) add that city's seats. Verify your address to see your full stack.",
-    no_race_this_cycle: "No election for this seat in 2026",
+    no_race_this_cycle: "No election for this seat in {year}",
     acct_h: "Accountability pathways",
     acct_sub:
       "What voters can actually do, seat by seat — real mechanisms with real citations, never a button that pretends to a power that doesn't exist.",
@@ -569,7 +571,8 @@ const DICT = {
     judicial: "Tratamiento distinto",
     jud_note:
       "Los jueces no pueden hacer campaña sobre temas; este cargo recibe trayectoria y evaluaciones — nunca una puntuación.",
-    on_ballot: "En tu boleta en 2026",
+    on_ballot: "En tu boleta en {year}",
+    on_ballot_past: "Elección celebrada en {year}",
     off_cycle: "No en este ciclo",
     next_election_note: "Próxima elección: %s",
     set_prios: "Definir mis prioridades",
@@ -951,7 +954,7 @@ const DICT = {
     ballot_stack: "Tu dirección elige escaños en",
     ballot_addr_note:
       "Las direcciones de ciudad (p. ej., Rockville) añaden los escaños de esa ciudad. Verifica tu dirección para ver tu lista completa.",
-    no_race_this_cycle: "Sin elección para este escaño en 2026",
+    no_race_this_cycle: "Sin elección para este escaño en {year}",
     acct_h: "Vías de rendición de cuentas",
     acct_sub:
       "Lo que los votantes realmente pueden hacer, asiento por asiento — mecanismos reales con citas reales, nunca un botón que finja un poder que no existe.",

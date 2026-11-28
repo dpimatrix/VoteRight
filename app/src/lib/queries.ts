@@ -69,6 +69,10 @@ const INGESTION_CADENCE_DAYS: Record<string, number> = {
   "senate-votes": 7, // Senate roll calls via senate.gov's own XML feed, weekly
   "state-legislature-votes": 7, // State legislature roll calls via OpenStates (MD+VA first pass), weekly
   "checkpoint-publish": 1, // daily VPS cron (db/checkpoint-and-publish.sh), not a data feed -- see ingestionFreshness doc
+  // Added by the 2026-11-28 audit: jobs that used to fail without anyone being told.
+  "backup-db": 1, // nightly database backup (db/backup/backup-db.sh) -- a stale or failed row here means NO recent backup
+  "archive-pending": 7, // real Wayback captures for citations that have none (db/archive-pending.mjs), weekly
+  "migrations-pending": 7, // weekly check that no migration is waiting un-applied (db/migrate.mjs check --log)
   // Actual cadence is every 15 minutes (systemd timer, db/close-and-notify-
   // threads.mjs), not daily -- but data_through there is only ever set to
   // today's date (the column is DATE-typed, day granularity), so 1 day is
@@ -293,7 +297,12 @@ export interface RaceRow {
 export async function races(): Promise<RaceRow[]> {
   const { rows } = await db().query(
     `SELECT r.id, o.title, r.seats_elected, o.seat_type, o.level
-       FROM races r JOIN offices o ON o.id = r.office_id`,
+       FROM races r JOIN offices o ON o.id = r.office_id
+       JOIN election_cycles ec ON ec.id = r.election_cycle_id
+      -- Current cycle or later only (audit M13): decided races from a
+      -- finished cycle used to stay listed indefinitely.
+      WHERE EXTRACT(YEAR FROM ec.election_date) >= $1`,
+    [(await import("./jurisdictions")).currentCycleYear()],
   );
   // Ordered by prominence, not alphabetically -- callers default to [0]. See
   // raceOrder.ts. `level` is only needed for sorting; dropped so the shape
