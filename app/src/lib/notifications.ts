@@ -1,3 +1,4 @@
+import { purposeKey } from "./secrets";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Resend } from "resend";
 import { db } from "./db";
@@ -255,9 +256,14 @@ function emailTokenSecret(): string {
   // Real deploys already set ADMIN_SESSION_SECRET (adminAuth.ts fails
   // closed without it in production); local dev's "dev-admin" ADMIN_TOKEN
   // path never calls this at all -- see setNotificationEmail's own guard.
-  const secret = process.env.ADMIN_SESSION_SECRET ?? process.env.NOTIFICATION_EMAIL_SECRET;
-  if (!secret) throw new Error("no secret configured for notification email verification (set ADMIN_SESSION_SECRET or NOTIFICATION_EMAIL_SECRET)");
-  return secret;
+  // Audit 2026-11-28 (L7): this used ADMIN_SESSION_SECRET itself, the same
+  // key that signs admin sessions. It is now a key DERIVED for this purpose
+  // only (secrets.ts), so a token made for one use can never be valid for
+  // the other. Links emailed before this change stop verifying; they expire
+  // in 24 hours anyway and the user can request a new one.
+  const key = purposeKey("notification-email");
+  if (!key) throw new Error("no secret configured for notification email verification (set ADMIN_SESSION_SECRET or NOTIFICATION_EMAIL_SECRET)");
+  return key.toString("hex");
 }
 
 function signNotificationEmailToken(userId: string, email: string, expiresAtMs: number): string {

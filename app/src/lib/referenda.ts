@@ -211,6 +211,7 @@ export async function issueBallot(
         userId,
         ip: requestContext.ip,
         contextHash: requestContext.contextHash,
+        relatedId: refId, // lets certifyReferendum hold while flags are unreviewed (audit H3)
       });
     }
     await client.query("COMMIT");
@@ -230,7 +231,14 @@ export async function castBallot(refId: string, userId: string, choice: string):
   const client = await db().connect();
   try {
     await client.query("BEGIN");
-    const st = await client.query(`SELECT status FROM referenda WHERE id = $1`, [refId]);
+    // Audit L4: the stored status only flips when some page load runs
+    // syncStatuses(), so a token holder could still vote after closes_at.
+    // The clock is checked here directly.
+    const st = await client.query(
+      `SELECT CASE WHEN status = 'open' AND opens_at <= now() AND closes_at > now() THEN 'open' ELSE 'closed' END AS status
+         FROM referenda WHERE id = $1`,
+      [refId],
+    );
     if (st.rows[0]?.status !== "open") {
       await client.query("ROLLBACK");
       return "closed";
@@ -332,14 +340,29 @@ export async function commitmentsFor(politicianId: string) {
     at creation -- see createProposal in debates.ts) rather than a fixed
     constant: a Fairfax proposal must produce a Fairfax-eligible referendum,
     not a Montgomery one, same discipline as issueBallot/supportCampaign. */
-export async function scheduleReferendum(proposalId: string, question: string, opensAt: string, closesAt: string) {
-  await db().query(
+export async function scheduleReferendum(
+  proposalId: string,
+  question: string,
+  opensAt: string,
+  closesAt: string,
+): Promise<"ok" | "invalid" | "not_ready"> {
+  const opens = new Date(opensAt).getTime();
+  const closes = new Date(closesAt).getTime();
+  // Audit L10: closes_at before opens_at was accepted; an unparseable date
+  // or id surfaced as a 500.
+  if (!/^[0-9a-f-]{36}$/i.test(proposalId) || !question.trim() || !Number.isFinite(opens) || !Number.isFinite(closes) || closes <= opens) {
+    return "invalid";
+  }
+  const ins = await db().query(
     `INSERT INTO referenda (proposal_id, question_text, opens_at, closes_at, eligibility_jurisdiction_id)
      SELECT $1, $2, $3::timestamptz, $4::timestamptz, jurisdiction_id
-       FROM issue_proposals WHERE id = $1`,
-    [proposalId, question, opensAt, closesAt],
+       FROM issue_proposals
+      WHERE id = $1 AND status = 'referendum' AND moderation_status = 'approved'`,
+    [proposalId, question.trim().slice(0, 500), new Date(opens).toISOString(), new Date(closes).toISOString()],
   );
+  if (ins.rowCount === 0) return "not_ready";
   await syncStatuses(); // an opens_at in the past goes live immediately
+  return "ok";
 }
 
 export async function closeReferendumNow(refId: string) {
@@ -352,10 +375,33 @@ export async function closeReferendumNow(refId: string) {
 /** Tally + certify (§7.3): computes turnout against the official registered-voter
     denominator and records the mandate UNPUBLISHED — publishing is a separate,
     threshold-gated act. */
-export async function certifyReferendum(refId: string, officeId: string, summary: string, thresholdPct: number) {
+/* Audit M6: the publish threshold came straight from an admin form field with
+   no lower bound, so "0" made a referendum with one ballot (or none)
+   publishable. The form value can now only RAISE the bar: it is never below
+   MIN_PUBLISH_THRESHOLD_PCT, and a minimum absolute number of ballots applies
+   as well. The database has matching CHECKs (migration 117). */
+export const MIN_PUBLISH_THRESHOLD_PCT = 1.0;
+export const MIN_PUBLISH_BALLOTS = 25;
+
+export async function certifyReferendum(refId: string, officeId: string, summary: string, requestedThresholdPct: number) {
+  const thresholdPct = Math.min(100, Math.max(MIN_PUBLISH_THRESHOLD_PCT, Number.isFinite(requestedThresholdPct) ? requestedThresholdPct : MIN_PUBLISH_THRESHOLD_PCT));
+  if (!summary.trim()) return { ok: false as const, reason: "invalid" };
   const client = await db().connect();
   try {
     await client.query("BEGIN");
+    // Audit H3: abuse flags raised while ballots were being issued must be
+    // looked at by a person before the result is certified.
+    const flags = await client.query(
+      `SELECT count(*)::int AS n FROM anomaly_flags af
+        WHERE af.action_type = 'referendum_ballot' AND af.reviewed_at IS NULL
+          AND (af.related_id = $1
+               OR af.user_id IN (SELECT user_id FROM referendum_ballot_tokens WHERE referendum_id = $1 AND user_id IS NOT NULL))`,
+      [refId],
+    );
+    if (flags.rows[0].n > 0) {
+      await client.query("ROLLBACK");
+      return { ok: false as const, reason: "anomalies_unreviewed" };
+    }
     const r = await client.query(
       `SELECT r.status, r.options, j.registered_voter_count
          FROM referenda r JOIN jurisdictions j ON j.ocd_id = r.eligibility_jurisdiction_id
@@ -374,13 +420,17 @@ export async function certifyReferendum(refId: string, officeId: string, summary
     const tally = computeTally(options, b.rows);
     const registered: number | null = r.rows[0].registered_voter_count;
     const turnoutPct = registered ? Math.round((tally.total / registered) * 100000) / 1000 : null;
-    const meets = turnoutPct !== null && turnoutPct >= thresholdPct;
+    if (tally.leading === null) {
+      await client.query("ROLLBACK");
+      return { ok: false as const, reason: "no_ballots" };
+    }
+    const meets = turnoutPct !== null && turnoutPct >= thresholdPct && tally.total >= MIN_PUBLISH_BALLOTS;
     const ins = await client.query(
       `INSERT INTO voter_mandates
          (referendum_id, office_id, mandate_summary, turnout_count, margin_pct,
           turnout_pct_of_registered, publish_threshold_pct, meets_publish_threshold)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [refId, officeId, summary, tally.total, tally.margin_pct, turnoutPct, thresholdPct, meets],
+      [refId, officeId || null, summary.trim().slice(0, 500), tally.total, tally.margin_pct, turnoutPct, thresholdPct, meets],
     );
     await client.query("COMMIT");
     // Real "who's supposed to know?" gap found live-testing (2026-09-03):
@@ -458,7 +508,11 @@ export async function publishMandate(mandateId: string): Promise<"ok" | "blocked
            FROM candidacies cd
            JOIN races ra ON ra.id = cd.race_id
            JOIN election_cycles ec ON ec.id = ra.election_cycle_id
-          WHERE ra.office_id = $2 AND cd.status = 'active' AND ec.election_date >= CURRENT_DATE
+          -- Compared in the westernmost US time zone (audit M13): CURRENT_DATE is
+          -- the database's UTC day, which rolls over on election EVENING in
+          -- every US zone and would drop that day's candidates.
+          WHERE ra.office_id = $2 AND cd.status = 'active'
+            AND ec.election_date >= (now() AT TIME ZONE 'Pacific/Pago_Pago')::date
          ON CONFLICT (voter_mandate_id, candidacy_id) DO NOTHING`,
         [mandateId, m.rows[0].office_id],
       );
@@ -481,8 +535,20 @@ export async function recordCommitment(opts: {
   statement?: string;
   citationUrl?: string;
   citationTitle?: string;
-}): Promise<"ok" | "needs_citation"> {
+}): Promise<"ok" | "needs_citation" | "locked" | "invalid"> {
   if (opts.stance !== "no_response" && !opts.citationUrl) return "needs_citation";
+  if (!["commit", "decline", "no_response"].includes(opts.stance)) return "invalid";
+  const { httpsUrl } = await import("./validate");
+  if (opts.citationUrl) {
+    const clean = httpsUrl(opts.citationUrl);
+    if (!clean) return "needs_citation";
+    opts = { ...opts, citationUrl: clean };
+  }
+  // Audit L8 (append-only, ARCHITECTURE 9): once a winner's commitment has
+  // become a tracked promise it is part of the record and is not rewritten.
+  const lock = await db().query(`SELECT resulting_promise_id FROM mandate_commitments WHERE id = $1`, [opts.commitmentId]);
+  if (lock.rowCount === 0) return "invalid";
+  if (lock.rows[0].resulting_promise_id) return "locked";
   const client = await db().connect();
   try {
     await client.query("BEGIN");
@@ -497,7 +563,8 @@ export async function recordCommitment(opts: {
       citationId = cit.rows[0].id;
     }
     await client.query(
-      `UPDATE mandate_commitments SET stance = $2, statement = $3, citation_id = $4, recorded_at = now() WHERE id = $1`,
+      `UPDATE mandate_commitments SET stance = $2, statement = $3, citation_id = $4, recorded_at = now()
+        WHERE id = $1 AND resulting_promise_id IS NULL`,
       [opts.commitmentId, opts.stance, opts.statement ?? null, citationId],
     );
     await client.query("COMMIT");
@@ -517,8 +584,10 @@ export async function recordRaceOutcome(raceId: string, wonCandidacyIds: string[
   try {
     await client.query("BEGIN");
     await client.query(
+      // Only candidacies still 'active' are decided (audit L8): re-running this
+      // with a different list used to flip earlier winners to 'lost'.
       `UPDATE candidacies SET status = CASE WHEN id = ANY($2::uuid[]) THEN 'won' ELSE 'lost' END
-        WHERE race_id = $1 AND status <> 'withdrawn'`,
+        WHERE race_id = $1 AND status = 'active'`,
       [raceId, wonCandidacyIds],
     );
     const commits = await client.query(

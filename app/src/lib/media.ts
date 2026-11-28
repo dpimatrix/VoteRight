@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -28,7 +31,9 @@ export const MAX_DURATION_SECONDS = 180; // 3-minute cap, both formats — owner
 // voteright.dpimatrix.com's zone plan and lower this (or raise the zone
 // plan) if real uploads are getting cut off before this code ever runs. See
 // docs/DEPLOY.md.
-export const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+// Configurable (MAX_UPLOAD_MB) so the cap can be lowered on a small VPS
+// without a code change; 250 MB stays the default.
+export const MAX_UPLOAD_BYTES = Math.max(1, Number(process.env.MAX_UPLOAD_MB) || 250) * 1024 * 1024;
 
 export type MediaFormat = "audio" | "video";
 
@@ -182,14 +187,28 @@ export async function saveMediaUpload(
   file: File,
   format: MediaFormat,
 ): Promise<{ id: string; url: string; durationSeconds: number; sizeBytes: number }> {
-  const buf = Buffer.from(await file.arrayBuffer());
-  if (buf.length === 0) throw new MediaInvalidError("empty upload");
-  if (buf.length > MAX_UPLOAD_BYTES) throw new MediaTooLargeError("upload exceeds size limit");
+  if (file.size === 0) throw new MediaInvalidError("empty upload");
+  if (file.size > MAX_UPLOAD_BYTES) throw new MediaTooLargeError("upload exceeds size limit");
 
   await mkdir(mediaDir(), { recursive: true });
   const id = randomUUID();
   const rawPath = path.join(mediaDir(), `${id}.upload`);
-  await writeFile(rawPath, buf);
+  const outPath = mediaFilePath(id, format);
+  // Streamed to disk with a running byte cap (audit M9): the whole upload
+  // used to be copied into a second in-memory Buffer before the size check.
+  let seen = 0;
+  const cap = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      seen += chunk.length;
+      cb(seen > MAX_UPLOAD_BYTES ? new MediaTooLargeError("upload exceeds size limit") : null, chunk);
+    },
+  });
+  try {
+    await pipeline(Readable.fromWeb(file.stream() as import("node:stream/web").ReadableStream), cap, createWriteStream(rawPath));
+  } catch (e) {
+    await rm(rawPath, { force: true });
+    throw e instanceof MediaTooLargeError ? e : new MediaInvalidError("upload could not be stored");
+  }
 
   try {
     let rawDuration: number;
@@ -200,7 +219,6 @@ export async function saveMediaUpload(
     }
     if (rawDuration > MAX_DURATION_SECONDS) throw new MediaTooLongError("media exceeds the 3-minute cap");
 
-    const outPath = mediaFilePath(id, format);
     if (format === "video") {
       await run(ffmpegPath(), [
         "-y", "-protocol_whitelist", "file", "-i", rawPath,
@@ -222,6 +240,11 @@ export async function saveMediaUpload(
     const stats = await stat(outPath);
     const finalDuration = await probeDurationSeconds(outPath).catch(() => rawDuration);
     return { id, url: mediaUrlPath(id), durationSeconds: Math.round(finalDuration), sizeBytes: stats.size };
+  } catch (e) {
+    // A failed or timed-out transcode used to leave its partial output file
+    // on disk forever (only the raw upload was removed) -- audit M9.
+    await rm(outPath, { force: true });
+    throw e;
   } finally {
     await rm(rawPath, { force: true });
   }

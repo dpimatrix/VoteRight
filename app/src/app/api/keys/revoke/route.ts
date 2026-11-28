@@ -2,13 +2,15 @@ import { requestContextOf } from "@/lib/requestContext";
 import { currentOrNewUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
 import { keyCurrentlyValid, lockKeyFingerprint } from "@/lib/signing";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 /* Revokes a compromised key (e.g. after a backup export leaked) — signatures made
    BEFORE this event remain valid/verifiable forever; the key just can't sign
    anything new after this row lands. This is the response to a suspected leak,
    distinct from /rotate (routine, no-compromise-implied key replacement). */
 export async function POST(request: Request) {
-  const { fingerprint } = (await request.json()) as { fingerprint?: string };
+  if (!(await allowRequest("key-revoke", { perIp: 20, windowMs: HOUR }))) return tooMany();
+  const { fingerprint } = (await request.json().catch(() => ({}))) as { fingerprint?: string };
   if (!fingerprint) return Response.json({ error: "fingerprint required" }, { status: 400 });
 
   const userId = await currentOrNewUserId();

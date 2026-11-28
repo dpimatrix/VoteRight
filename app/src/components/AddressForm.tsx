@@ -66,13 +66,18 @@ export function AddressForm({
         body: JSON.stringify({ address }),
       });
       const data = (await res.json()) as {
-        outcome: "ok" | "ok_county_not_seeded" | "bad_format" | "no_match" | "outside" | "resolver_unavailable";
+        outcome?: "ok" | "ok_county_not_seeded" | "bad_format" | "no_match" | "outside" | "resolver_unavailable" | "address_limit";
+        error?: string;
         demandThreshold?: number;
       };
       if (data.outcome === "ok" || data.outcome === "ok_county_not_seeded") {
         setCountyNotSeeded(data.outcome === "ok_county_not_seeded");
         setDemandThreshold(data.demandThreshold ?? null);
         setJustVerified(address);
+      } else if (res.status === 429 || data.error === "rate_limited") {
+        setError(d.verify_rate_limited);
+      } else if (data.outcome === "address_limit") {
+        setError(d.verify_address_limit);
       } else if (data.outcome === "outside") {
         setError(d.verify_outside);
       } else if (data.outcome === "resolver_unavailable") {

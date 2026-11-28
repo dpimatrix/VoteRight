@@ -1,6 +1,7 @@
 import { currentAdmin, hasAdminAccess } from "@/lib/adminAuth";
 import { forceCloseThread } from "@/lib/debates";
 import { redirectTo } from "@/lib/redirect";
+import { isUuid } from "@/lib/validate";
 
 /* Admin force-close (2026-08-24, migration 093) -- the human-moderator
    replacement for the removed vote-based "call the question". Lives under
@@ -11,6 +12,7 @@ import { redirectTo } from "@/lib/redirect";
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await hasAdminAccess("moderation"))) return new Response("forbidden", { status: 403 });
   const { id: threadId } = await params;
+  if (!isUuid(threadId)) return Response.json({ error: "not_found" }, { status: 404 });
   const admin = await currentAdmin();
   // Same re-check every sibling admin route makes (priority-axes et al.):
   // hasAdminAccess() above and this second, independent currentAdmin() call

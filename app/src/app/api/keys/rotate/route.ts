@@ -8,6 +8,7 @@ import {
   lockKeyFingerprint,
   verifySignature,
 } from "@/lib/signing";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 /* Routine key replacement (no compromise implied — contrast with /revoke). Retires
    the old key and registers the new one in one transaction: past signatures under
@@ -23,7 +24,8 @@ import {
    have, just via a different endpoint. newKeyProofSignature closes it the
    same way, bound to this same caller's userId. */
 export async function POST(request: Request) {
-  const { oldFingerprint, newPublicKey, newKeyProofSignature } = (await request.json()) as {
+  if (!(await allowRequest("key-rotate", { perIp: 20, windowMs: HOUR }))) return tooMany();
+  const { oldFingerprint, newPublicKey, newKeyProofSignature } = (await request.json().catch(() => ({}))) as {
     oldFingerprint?: string;
     newPublicKey?: string;
     newKeyProofSignature?: string;

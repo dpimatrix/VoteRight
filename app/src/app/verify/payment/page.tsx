@@ -3,7 +3,7 @@ import { DonationTiles } from "@/components/DonationTiles";
 import { PaymentCheckout } from "@/components/PaymentCheckout";
 import { PaymentConfirming } from "@/components/PaymentConfirming";
 import { SiteHeader } from "@/components/SiteHeader";
-import { verifiedUserId } from "@/lib/anon";
+import { existingVerifiedUserId } from "@/lib/anon";
 import { userTier } from "@/lib/debates";
 import { langFrom, t } from "@/lib/i18n";
 import { formatFeeCents, getPaymentSettings } from "@/lib/paymentVerification";
@@ -18,7 +18,7 @@ export default async function PaymentVerifyPage({
   const sp = await searchParams;
   const lang = langFrom(sp.lang);
   const d = t(lang);
-  const userId = await verifiedUserId();
+  const userId = await existingVerifiedUserId();
 
   return (
     <>

@@ -1,9 +1,11 @@
 import { SCREEN_KEYS, currentAdmin, hasAdminAccess, setAdminDisabled, setAdminEmail, setScreenAccess } from "@/lib/adminAuth";
 import { redirectTo } from "@/lib/redirect";
+import { isUuid } from "@/lib/validate";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await hasAdminAccess("admin_accounts"))) return new Response("forbidden", { status: 403 });
   const { id } = await params;
+  if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const form = await request.formData();
   const action = String(form.get("action") ?? "save_screens");
 

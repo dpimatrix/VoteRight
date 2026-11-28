@@ -6,10 +6,12 @@ import {
   publishMandate,
   redactReferendumIdentities,
 } from "@/lib/referenda";
+import { isUuid } from "@/lib/validate";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await hasAdminAccess("mandates"))) return new Response("forbidden", { status: 403 });
   const { id } = await params; // referendum id, or mandate id for action=publish
+  if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const form = await request.formData();
   const action = String(form.get("action") ?? "");
 

@@ -251,6 +251,8 @@ const DICT = {
     verify_outside:
       "We couldn't match that address to a U.S. state or territory. Double-check the street number, city, and state, then try again.",
     verify_unavailable: "Address verification is temporarily unavailable — please try again in a few minutes.",
+    verify_address_limit: "This address has already been used to verify the maximum number of people this year. If that is a mistake, contact us through the privacy page.",
+    verify_rate_limited: "Too many attempts from this network. Please wait an hour and try again.",
     verify_network_error: "Something went wrong — try again.",
     continue_btn: "Continue",
     ballot_no_residence: "Verify your address to see your ballot.",
@@ -768,6 +770,8 @@ const DICT = {
     verify_outside:
       "No pudimos encontrar esa dirección en ningún estado o territorio de EE. UU. Verifica el número, la calle y el estado, y vuelve a intentarlo.",
     verify_unavailable: "La verificación de direcciones no está disponible en este momento — inténtalo de nuevo en unos minutos.",
+    verify_address_limit: "Esta dirección ya se usó para verificar al número máximo de personas este año. Si es un error, contáctanos desde la página de privacidad.",
+    verify_rate_limited: "Demasiados intentos desde esta red. Espera una hora e inténtalo de nuevo.",
     verify_network_error: "Algo salió mal — inténtalo de nuevo.",
     continue_btn: "Continuar",
     ballot_no_residence: "Verifica tu dirección para ver tu boleta.",

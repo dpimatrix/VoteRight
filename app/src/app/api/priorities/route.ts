@@ -1,5 +1,6 @@
 import { currentOrNewUserId, currentUserId } from "@/lib/anon";
 import { loadPriorities, savePriorities, type PriorityInput } from "@/lib/queries";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 export async function GET() {
   const userId = await currentUserId();
@@ -8,7 +9,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as { items?: PriorityInput[] };
+  if (!(await allowRequest("priorities", { perIp: 120, windowMs: HOUR }))) return tooMany();
+  const body = (await request.json().catch(() => ({}))) as { items?: PriorityInput[] };
   const items = (body.items ?? []).filter(
     (it) =>
       typeof it.axisId === "string" &&

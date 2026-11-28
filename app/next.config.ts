@@ -50,6 +50,38 @@ const nextConfig: NextConfig = {
   // excludes it from bundling entirely and uses a plain Node require()
   // instead, which resolves __dirname correctly.
   serverExternalPackages: ["geoip-lite"],
+  // Security headers (audit 2026-11-28, L1): the app set none, and none were
+  // configured at Apache or Cloudflare. Deliberately conservative -- only
+  // directives that cannot break a working page:
+  //   - frame-ancestors / X-Frame-Options: nobody else may frame the site
+  //     (clickjacking of the vote, support and admin buttons).
+  //   - base-uri, object-src: close two classic injection escalations.
+  //   - no script-src yet: the pages use an inline theme script, Stripe.js
+  //     and Google Places, so a script policy needs nonces and its own test
+  //     pass before it can be enforced (tracked in docs/BACKLOG.md).
+  //   - HSTS only takes effect over https, so local http dev is unaffected.
+  //   - camera/microphone stay allowed for this origin: recording a debate
+  //     argument uses them.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(), payment=(self \"https://js.stripe.com\")" },
+        ],
+      },
+      {
+        // Admin pages are never cached by a browser or a shared proxy.
+        source: "/admin/:path*",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

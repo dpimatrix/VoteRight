@@ -1,6 +1,8 @@
 import { currentOrNewUserId } from "@/lib/anon";
 import { redirectTo, siteOrigin } from "@/lib/redirect";
 import { createCheckoutSession, SubscriptionsNotConfigured } from "@/lib/subscriptions";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
+import { langFrom } from "@/lib/i18n";
 
 /* Gated on bare identity (mint-if-needed), not address/payment
    verification -- supporting the platform financially is deliberately
@@ -8,9 +10,10 @@ import { createCheckoutSession, SubscriptionsNotConfigured } from "@/lib/subscri
    all (§14: subscriptions are a support relationship, orthogonal to
    payment_verified). */
 export async function POST(request: Request) {
+  if (!(await allowRequest("sub-checkout", { perIp: 20, windowMs: HOUR }))) return tooMany();
   const userId = await currentOrNewUserId();
   const form = await request.formData();
-  const lang = String(form.get("lang") ?? "en");
+  const lang = langFrom(String(form.get("lang") ?? "en"));
   const tier = String(form.get("tier") ?? "");
   if (!["supporter", "patron", "champion"].includes(tier)) return new Response("bad tier", { status: 400 });
 

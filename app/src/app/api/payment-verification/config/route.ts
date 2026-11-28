@@ -1,4 +1,4 @@
-import { verifiedUserId } from "@/lib/anon";
+import { existingVerifiedUserId } from "@/lib/anon";
 import { getPublicPaymentConfig } from "@/lib/paymentVerification";
 
 /* Public-safe payment config for a client that has no server-rendered page to
@@ -10,7 +10,7 @@ import { getPublicPaymentConfig } from "@/lib/paymentVerification";
    caller gets the same "verify first" signal every other route in this
    family already gives. */
 export async function GET() {
-  const userId = await verifiedUserId();
+  const userId = await existingVerifiedUserId();
   if (!userId) return Response.json({ error: "verify" }, { status: 403 });
   const config = await getPublicPaymentConfig();
   return Response.json(config);

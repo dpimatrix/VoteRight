@@ -2,9 +2,14 @@ import { redirectTo } from "@/lib/redirect";
 import { paymentVerifiedUserId, verifiedUserId } from "@/lib/anon";
 import { secondProposal, userTier } from "@/lib/debates";
 import { requestContextOf } from "@/lib/requestContext";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
+import { isUuid } from "@/lib/validate";
+import { langFrom } from "@/lib/i18n";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!(await allowRequest("second", { perIp: 60, windowMs: HOUR }))) return tooMany();
   const { id } = await params;
+  if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
   // Debate participation (2026-08-19) requires payment_verified specifically,
   // not just an address -- see anon.ts's paymentVerifiedUserId() doc comment.
@@ -35,7 +40,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const form = await request.formData();
-  const lang = String(form.get("lang") ?? "en");
+  const lang = langFrom(String(form.get("lang") ?? "en"));
   if (!userId) return redirectTo((await verifiedUserId()) ? `/verify/payment?lang=${lang}` : `/verify?lang=${lang}`, request);
   const signature = form.get("signature") as string | null;
   const publicKeyFingerprint = form.get("publicKeyFingerprint") as string | null;

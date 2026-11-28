@@ -70,6 +70,10 @@ export function PaymentCheckout({
   labels: { fee: string; startBtn: string; checkBtn: string; processing: string; error: string; checkInstructionsLabel: string };
 }) {
   const [status, setStatus] = useState<"idle" | "loading" | "form" | "processing" | "error">("idle");
+  const inFlightMessage =
+    lang === "es"
+      ? "Ya recibimos un pago tuyo y lo estamos confirmando. No pagues de nuevo; esta página se actualizará cuando termine."
+      : "We already received a payment from you and are confirming it. Please don't pay again; this page will update when it is done.";
   const [error, setError] = useState<string | null>(null);
   const [start, setStart] = useState<StartResult | null>(null);
   // Real bug found live testing 2026-09-04, reproduced with Link disabled
@@ -132,6 +136,14 @@ export function PaymentCheckout({
       const res = await fetch("/api/payment-verification/start", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "error");
+      // A payment is already confirming (slow bank transfer, delayed
+      // confirmation): never show the pay form again -- that is how a second
+      // charge happened (audit, mobile M2).
+      if (data.inFlight) {
+        setError(inFlightMessage);
+        setStatus("error");
+        return;
+      }
       setStart(data as StartResult);
       await loadScript("https://js.stripe.com/v3/");
       setStatus("form");

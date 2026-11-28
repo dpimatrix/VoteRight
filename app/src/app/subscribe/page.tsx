@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { SiteHeader } from "@/components/SiteHeader";
 import { currentUserId } from "@/lib/anon";
 import { langFrom, t } from "@/lib/i18n";
@@ -8,9 +9,11 @@ export const dynamic = "force-dynamic";
 export default async function SubscribePage({
   searchParams,
 }: {
-  searchParams: Promise<{ lang?: string; subscribed?: string; error?: string; newApiKey?: string }>;
+  searchParams: Promise<{ lang?: string; subscribed?: string; error?: string }>;
 }) {
   const sp = await searchParams;
+  // One-minute, httpOnly cookie set by /api/subscriptions/api-key (audit L2).
+  const newApiKey = (await cookies()).get("vr_new_api_key")?.value ?? null;
   const lang = langFrom(sp.lang);
   const d = t(lang);
   const userId = await currentUserId();
@@ -25,13 +28,13 @@ export default async function SubscribePage({
         <p style={{ fontSize: "0.92rem" }}>{d.sub_p}</p>
         {sp.error === "not_configured" && <p className="nopos">{d.sub_not_configured}</p>}
 
-        {sp.newApiKey && (
+        {newApiKey && (
           <div className="disclosure">
             <span className="tag">{d.sub_apikey_shown_h}</span>
             <span>
               {d.sub_apikey_shown_note}
               <br />
-              <code className="mono" style={{ wordBreak: "break-all", display: "block", marginTop: "0.4rem" }}>{sp.newApiKey}</code>
+              <code className="mono" style={{ wordBreak: "break-all", display: "block", marginTop: "0.4rem" }}>{newApiKey}</code>
             </span>
           </div>
         )}

@@ -8,12 +8,14 @@ import {
   updateDraftAxis,
 } from "@/lib/priorityAxes";
 import { redirectTo } from "@/lib/redirect";
+import { isUuid } from "@/lib/validate";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await hasAdminAccess("priority_axes"))) return new Response("forbidden", { status: 403 });
   const admin = await currentAdmin();
   if (!admin) return new Response("forbidden", { status: 403 });
   const { id } = await params;
+  if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const form = await request.formData();
   const action = String(form.get("action") ?? "");
 

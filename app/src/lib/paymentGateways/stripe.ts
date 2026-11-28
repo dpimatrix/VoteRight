@@ -32,6 +32,19 @@ export async function createStripeIntent(
   return { clientSecret: intent.client_secret!, stripeIntentId: intent.id };
 }
 
+/** State of a PaymentIntent this app created earlier, so a second visit to the
+    pay screen can reuse it instead of creating (and charging) a new one
+    (audit, mobile M2). */
+export async function inspectStripeIntent(
+  creds: StripeCreds,
+  stripeIntentId: string,
+): Promise<{ state: "open"; clientSecret: string } | { state: "in_flight" } | { state: "dead" }> {
+  const intent = await stripeClient(creds.secretKey).paymentIntents.retrieve(stripeIntentId);
+  if (intent.status === "processing" || intent.status === "succeeded" || intent.status === "requires_capture") return { state: "in_flight" };
+  if (intent.status === "canceled" || !intent.client_secret) return { state: "dead" };
+  return { state: "open", clientSecret: intent.client_secret };
+}
+
 /** Voluntary donation checkout (migration 099, then 100 -- see donations.ts's
     own comment for the two-step history: admin-pasted Payment Links ->
     fully dynamic price_data -> this, referencing an admin-created Stripe
@@ -75,9 +88,20 @@ export async function createDonationCheckoutSession(
 }
 
 export interface StripeWebhookResult {
+  kind?: "payment";
   stripeIntentId: string;
   method: "card" | "ach";
   status: "succeeded" | "pending" | "failed";
+  /** Stripe's stable id for the card or bank account itself (the same card
+      has the same fingerprint for every customer of this Stripe account). */
+  fingerprint: string | null;
+}
+
+/** A refund or a chargeback on an earlier verification payment (audit M1). */
+export interface StripeReversalResult {
+  kind: "reversed";
+  stripeIntentId: string;
+  reason: "refunded" | "disputed";
 }
 
 export interface DonationCheckoutResult {
@@ -122,10 +146,28 @@ export async function handleDonationCheckoutWebhook(
     for an event type this app doesn't act on. Never trust a webhook body
     without this -- an unverified webhook is an open door to mint
     payment_verified for free. */
-export async function handleStripeWebhook(creds: StripeCreds, rawBody: string, signatureHeader: string): Promise<StripeWebhookResult | null> {
+export async function handleStripeWebhook(
+  creds: StripeCreds,
+  rawBody: string,
+  signatureHeader: string,
+): Promise<StripeWebhookResult | StripeReversalResult | null> {
   if (!creds.webhookSecret) throw new Error("Stripe webhook secret not configured");
   const stripe = stripeClient(creds.secretKey);
   const event = stripe.webhooks.constructEvent(rawBody, signatureHeader, creds.webhookSecret);
+  // Audit M1: a refund or chargeback used to leave payment_verified in place.
+  // (The Stripe webhook destination must also be subscribed to these two
+  // event types -- see docs/DEPLOY.md.)
+  if (event.type === "charge.refunded") {
+    const charge = event.data.object as Stripe.Charge;
+    const pi = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+    // Only a FULL refund reverses the verification.
+    return pi && charge.refunded ? { kind: "reversed", stripeIntentId: pi, reason: "refunded" } : null;
+  }
+  if (event.type === "charge.dispute.created") {
+    const dispute = event.data.object as Stripe.Dispute;
+    const pi = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
+    return pi ? { kind: "reversed", stripeIntentId: pi, reason: "disputed" } : null;
+  }
   if (
     event.type !== "payment_intent.succeeded" &&
     event.type !== "payment_intent.processing" &&
@@ -143,10 +185,12 @@ export async function handleStripeWebhook(creds: StripeCreds, rawBody: string, s
   // PaymentMethod object (intent.payment_method, a string id on the
   // webhook payload), which needs its own retrieve call to read .type.
   let method: "card" | "ach" = "card";
+  let fingerprint: string | null = null;
   if (typeof intent.payment_method === "string") {
     const pm = await stripe.paymentMethods.retrieve(intent.payment_method);
     method = pm.type === "us_bank_account" ? "ach" : "card";
+    fingerprint = pm.card?.fingerprint ?? pm.us_bank_account?.fingerprint ?? null;
   }
   const status = event.type === "payment_intent.succeeded" ? "succeeded" : event.type === "payment_intent.processing" ? "pending" : "failed";
-  return { stripeIntentId: intent.id, method, status };
+  return { kind: "payment", stripeIntentId: intent.id, method, status, fingerprint };
 }

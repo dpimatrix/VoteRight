@@ -1,6 +1,7 @@
 import { currentAdmin, hasAdminAccess } from "@/lib/adminAuth";
 import { decidePriorityWish } from "@/lib/priorityWishes";
 import { redirectTo } from "@/lib/redirect";
+import { isUuid } from "@/lib/validate";
 
 // Reuses the priority_axes screen permission rather than a new SCREEN_KEY --
 // whoever manages axes is the natural reviewer for suggestions feeding
@@ -11,6 +12,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const admin = await currentAdmin();
   if (!admin) return new Response("forbidden", { status: 403 });
   const { id } = await params;
+  if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const form = await request.formData();
   const action = String(form.get("action") ?? "");
   const note = String(form.get("note") ?? "").trim() || null;

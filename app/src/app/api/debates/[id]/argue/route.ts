@@ -1,11 +1,16 @@
 import { paymentVerifiedUserId, verifiedUserId } from "@/lib/anon";
-import { postArgument, postMediaArgument } from "@/lib/debates";
+import { beginMediaUpload, postArgument, postMediaArgument } from "@/lib/debates";
+import { MAX_UPLOAD_BYTES } from "@/lib/media";
 import { requestContextOf } from "@/lib/requestContext";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
+import { isUuid } from "@/lib/validate";
 
 export const runtime = "nodejs"; // fs + child_process (ffmpeg) below need the Node runtime, not edge
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!(await allowRequest("argue", { perIp: 120, windowMs: HOUR }))) return tooMany();
   const { id: threadId } = await params;
+  if (!isUuid(threadId)) return Response.json({ error: "not_found" }, { status: 404 });
   // Debate participation (2026-08-19) requires payment_verified specifically,
   // not just an address -- see anon.ts's paymentVerifiedUserId() doc comment.
   const userId = await paymentVerifiedUserId();
@@ -15,6 +20,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // arguments keep the original JSON body below, unchanged.
   const contentType = request.headers.get("content-type") ?? "";
   if (contentType.startsWith("multipart/form-data")) {
+    // Audit M9: everything cheap is decided BEFORE the body is read. A
+    // declared length is required and capped, so a request cannot make the
+    // server buffer more than one upload's worth; the thread, the user's
+    // quota and a free transcoding slot are checked first too.
+    const declared = Number(request.headers.get("content-length"));
+    if (!Number.isFinite(declared) || declared <= 0) return Response.json({ error: "invalid" }, { status: 411 });
+    if (declared > MAX_UPLOAD_BYTES + 1024 * 1024) return Response.json({ error: "too_large" }, { status: 413 });
+    const slot = await beginMediaUpload(threadId, userId);
+    if (!slot.ok) {
+      const status = slot.error === "rate_limited" ? 429 : slot.error === "closed" ? 409 : slot.error === "not_eligible" ? 403 : 400;
+      return Response.json({ error: slot.error }, { status });
+    }
+    try {
     const form = await request.formData();
     const side = String(form.get("side") ?? "");
     const format = String(form.get("format") ?? "");
@@ -41,6 +59,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return Response.json({ error: res.error }, { status });
     }
     return Response.json({ prompted: false, id: res.id });
+    } finally {
+      slot.release();
+    }
   }
 
   const b = (await request.json().catch(() => ({}))) as {

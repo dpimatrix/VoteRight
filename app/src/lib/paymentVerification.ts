@@ -1,6 +1,11 @@
 import { randomInt } from "node:crypto";
 import { db } from "./db";
-import { createStripeIntent, handleStripeWebhook, type StripeCreds } from "./paymentGateways/stripe";
+import { createStripeIntent, handleStripeWebhook, inspectStripeIntent, type StripeCreds } from "./paymentGateways/stripe";
+import { keyedHash, openSecret, sealSecret } from "./secrets";
+
+// Audit M1: identities one card / bank account may verify without review.
+// Two, not one -- partners commonly share a card.
+const MAX_IDENTITIES_PER_PAYMENT_METHOD = 2;
 
 /* Payment-as-verification (2026-08-19 decision, migration 085). A
    successful card charge or ACH/eCheck transfer -- tied to a real name/bank
@@ -98,7 +103,12 @@ export async function getPaymentSettings(): Promise<PaymentSettings> {
     feeCents: r.fee_cents,
     stripe:
       r.stripe_secret_key && r.stripe_publishable_key
-        ? { secretKey: r.stripe_secret_key, publishableKey: r.stripe_publishable_key, webhookSecret: r.stripe_webhook_secret }
+        ? {
+            // Stored encrypted (audit L11); rows written before that are still plaintext and read as is.
+            secretKey: openSecret(r.stripe_secret_key)!,
+            publishableKey: r.stripe_publishable_key,
+            webhookSecret: openSecret(r.stripe_webhook_secret),
+          }
         : null,
     checkPaymentEnabled: r.check_payment_enabled,
     checkInstructions: r.check_instructions,
@@ -109,7 +119,7 @@ export async function getPaymentSettings(): Promise<PaymentSettings> {
       d500: r.donation_price_id_500,
       d1000: r.donation_price_id_1000,
     },
-    donationWebhookSecret: r.donation_webhook_secret,
+    donationWebhookSecret: openSecret(r.donation_webhook_secret),
     updatedAt: r.updated_at,
   };
 }
@@ -139,6 +149,10 @@ export async function updatePaymentSettings(opts: {
   // convention as the fields above.
   donationWebhookSecret?: string;
 }): Promise<void> {
+  // The three real secrets are encrypted before they are stored, so a database
+  // dump or backup no longer contains a usable Stripe key (audit L11 / db H1).
+  // "" still means "clear it".
+  const seal = (v: string | undefined) => (v === undefined ? null : v === "" ? "" : sealSecret(v));
   await db().query(
     `UPDATE payment_settings SET
        fee_cents = COALESCE($1, fee_cents),
@@ -157,9 +171,9 @@ export async function updatePaymentSettings(opts: {
      WHERE id = 1`,
     [
       opts.feeCents ?? null,
-      opts.stripeSecretKey ?? null,
+      seal(opts.stripeSecretKey),
       opts.stripePublishableKey ?? null,
-      opts.stripeWebhookSecret ?? null,
+      seal(opts.stripeWebhookSecret),
       opts.checkPaymentEnabled ?? null,
       opts.checkInstructions ?? null,
       opts.donationPriceId20 ?? null,
@@ -167,7 +181,7 @@ export async function updatePaymentSettings(opts: {
       opts.donationPriceId100 ?? null,
       opts.donationPriceId500 ?? null,
       opts.donationPriceId1000 ?? null,
-      opts.donationWebhookSecret ?? null,
+      seal(opts.donationWebhookSecret),
     ],
   );
 }
@@ -243,10 +257,37 @@ async function insertPending(userId: string, method: "card" | "ach", amountCents
     client secret for the Payment Element. */
 export async function startCardPayment(
   userId: string,
-): Promise<{ recordId: string; feeCents: number; clientSecret: string; publishableKey: string }> {
+): Promise<
+  | { recordId: string; feeCents: number; clientSecret: string; publishableKey: string }
+  | { inFlight: true; feeCents: number }
+> {
   const settings = await getPaymentSettings();
   if (!settings.feeCents) throw new PaymentNotConfigured("no fee set");
   if (!settings.stripe) throw new PaymentNotConfigured("Stripe keys missing");
+
+  // Audit (mobile M2): every visit used to create a NEW PaymentIntent, so a
+  // user whose first payment was still confirming (slow webhook, ACH) saw
+  // the pay form again and could be charged twice. Reuse the latest
+  // unfinished one; say so when a payment is already on its way.
+  const prior = await db().query(
+    `SELECT id, gateway_transaction_id FROM payment_verifications
+      WHERE user_id = $1 AND gateway = 'stripe' AND status IN ('pending', 'processing')
+        AND gateway_transaction_id IS NOT NULL AND created_at > now() - interval '7 days'
+      ORDER BY created_at DESC LIMIT 1`,
+    [userId],
+  );
+  if (prior.rows[0]) {
+    try {
+      const st = await inspectStripeIntent(settings.stripe, prior.rows[0].gateway_transaction_id);
+      if (st.state === "in_flight") return { inFlight: true, feeCents: settings.feeCents };
+      if (st.state === "open") {
+        return { recordId: prior.rows[0].id, feeCents: settings.feeCents, clientSecret: st.clientSecret, publishableKey: settings.stripe.publishableKey };
+      }
+      await db().query(`UPDATE payment_verifications SET status = 'failed' WHERE id = $1 AND status = 'pending'`, [prior.rows[0].id]);
+    } catch {
+      // Stripe unreachable or the intent is gone: fall through and create a fresh one.
+    }
+  }
 
   const { clientSecret, stripeIntentId } = await createStripeIntent(settings.stripe, { amountCents: settings.feeCents, userId });
   const recordId = await insertPending(userId, "card", settings.feeCents);
@@ -254,10 +295,17 @@ export async function startCardPayment(
   return { recordId, feeCents: settings.feeCents, clientSecret, publishableKey: settings.stripe.publishableKey };
 }
 
-async function promoteFromGatewayResult(recordId: string, gatewayTransactionId: string | null, status: "succeeded" | "pending" | "failed"): Promise<void> {
+async function promoteFromGatewayResult(
+  recordId: string,
+  gatewayTransactionId: string | null,
+  status: "succeeded" | "pending" | "failed",
+  fingerprint: string | null = null,
+): Promise<void> {
+  const fpHash = fingerprint ? keyedHash("payment-method", fingerprint) : null;
   const client = await db().connect();
   try {
     await client.query("BEGIN");
+    if (fpHash) await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [fpHash]);
     // Real bug found live 2026-08-29: no guard against downgrading an
     // already-terminal row -- a retried/duplicated call landing here for a
     // record that had already reached 'succeeded' (or a redelivered
@@ -273,9 +321,63 @@ async function promoteFromGatewayResult(recordId: string, gatewayTransactionId: 
       [recordId, status, gatewayTransactionId],
     );
     if (status === "succeeded" && rows[0]) {
-      await client.query(`UPDATE users SET verification_tier = 'payment_verified' WHERE id = $1 AND verification_tier != 'payment_verified'`, [
-        rows[0].user_id,
-      ]);
+      let held = false;
+      if (fpHash) {
+        await client.query(`UPDATE payment_verifications SET method_fingerprint_hash = $2 WHERE id = $1`, [recordId, fpHash]);
+        const others = await client.query(
+          `SELECT count(DISTINCT user_id)::int AS n FROM payment_verifications
+            WHERE method_fingerprint_hash = $1 AND status = 'succeeded' AND hold_reason IS NULL AND user_id <> $2`,
+          [fpHash, rows[0].user_id],
+        );
+        if (others.rows[0].n >= MAX_IDENTITIES_PER_PAYMENT_METHOD) {
+          // The charge went through, but this payment method has already
+          // verified the allowed number of identities. Do not promote; an
+          // admin decides in /admin/payments (release or refund).
+          held = true;
+          await client.query(`UPDATE payment_verifications SET hold_reason = 'shared_payment_method' WHERE id = $1`, [recordId]);
+          await client.query(
+            `INSERT INTO anomaly_flags (user_id, action_type, reason, detail, related_id)
+             VALUES ($1, 'payment_verification', 'shared_payment_method', $2, $3)`,
+            [rows[0].user_id, `payment method already verified ${others.rows[0].n} other identities; held for review`, recordId],
+          );
+        }
+      }
+      if (!held) {
+        await client.query(`UPDATE users SET verification_tier = 'payment_verified' WHERE id = $1 AND verification_tier != 'payment_verified'`, [
+          rows[0].user_id,
+        ]);
+      }
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** A refund or chargeback reverses the verification it paid for (audit M1):
+    the record becomes 'refunded' and the user drops back to address_verified
+    unless another, still-good payment record backs their tier. */
+async function reverseVerification(stripeIntentId: string, reason: "refunded" | "disputed"): Promise<void> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `UPDATE payment_verifications SET status = 'refunded', hold_reason = COALESCE(hold_reason, $2)
+        WHERE gateway = 'stripe' AND gateway_transaction_id = $1 AND status IN ('succeeded', 'pending', 'processing')
+        RETURNING user_id`,
+      [stripeIntentId, reason],
+    );
+    if (rows[0]) {
+      await client.query(
+        `UPDATE users SET verification_tier = 'address_verified'
+          WHERE id = $1 AND verification_tier = 'payment_verified'
+            AND NOT EXISTS (SELECT 1 FROM payment_verifications p
+                             WHERE p.user_id = $1 AND p.status = 'succeeded' AND p.hold_reason IS NULL)`,
+        [rows[0].user_id],
+      );
     }
     await client.query("COMMIT");
   } catch (e) {
@@ -295,13 +397,17 @@ export async function handleGatewayWebhook(rawBody: string, stripeSignature: str
   if (!stripeSignature || !settings.stripe?.webhookSecret) throw new Error("webhook signature present for no configured gateway");
 
   const result = await handleStripeWebhook(settings.stripe, rawBody, stripeSignature);
+  if (result?.kind === "reversed") {
+    await reverseVerification(result.stripeIntentId, result.reason);
+    return;
+  }
   if (result) {
     await db().query(`UPDATE payment_verifications SET method = $2 WHERE gateway = 'stripe' AND gateway_transaction_id = $1`, [
       result.stripeIntentId,
       result.method,
     ]);
     const row = await db().query(`SELECT id FROM payment_verifications WHERE gateway = 'stripe' AND gateway_transaction_id = $1`, [result.stripeIntentId]);
-    if (row.rows[0]) await promoteFromGatewayResult(row.rows[0].id, result.stripeIntentId, result.status);
+    if (row.rows[0]) await promoteFromGatewayResult(row.rows[0].id, result.stripeIntentId, result.status, result.fingerprint);
   }
 }
 
@@ -345,6 +451,55 @@ export async function adminPendingCheckQueue(): Promise<PendingCheck[]> {
       ORDER BY created_at ASC`,
   );
   return rows as PendingCheck[];
+}
+
+export interface HeldPayment {
+  id: string;
+  amount_cents: number;
+  method: string;
+  created_at: string;
+  shared_with: number;
+}
+
+/** Succeeded payments that did NOT promote their user because the payment
+    method had already verified other identities (audit M1). */
+export async function adminHeldPayments(): Promise<HeldPayment[]> {
+  const { rows } = await db().query(
+    `SELECT p.id, p.amount_cents, p.method, p.created_at::date::text AS created_at,
+            (SELECT count(DISTINCT o.user_id)::int FROM payment_verifications o
+              WHERE o.method_fingerprint_hash = p.method_fingerprint_hash AND o.user_id <> p.user_id
+                AND o.status = 'succeeded') AS shared_with
+       FROM payment_verifications p
+      WHERE p.status = 'succeeded' AND p.hold_reason = 'shared_payment_method'
+      ORDER BY p.created_at`,
+  );
+  return rows as HeldPayment[];
+}
+
+/** Admin accepts a held payment (for example a third adult in one household):
+    clears the hold and promotes the user. To decline, refund the charge in
+    Stripe -- the refund webhook then closes the record. */
+export async function releaseHeldPayment(id: string, adminName: string): Promise<void> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `UPDATE payment_verifications SET hold_reason = NULL, released_by = $2, released_at = now()
+        WHERE id = $1 AND status = 'succeeded' AND hold_reason = 'shared_payment_method' RETURNING user_id`,
+      [id, adminName],
+    );
+    if (rows[0]) {
+      await client.query(`UPDATE users SET verification_tier = 'payment_verified' WHERE id = $1 AND verification_tier != 'payment_verified'`, [
+        rows[0].user_id,
+      ]);
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** Admin marks a mailed check as received and reconciled -- the only way a

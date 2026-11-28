@@ -1,8 +1,10 @@
 import { currentOrNewUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
+import { isUuid } from "@/lib/validate";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const userId = await currentOrNewUserId();
   const res = await db().query(
     `UPDATE user_key_events SET acknowledged_at = now()

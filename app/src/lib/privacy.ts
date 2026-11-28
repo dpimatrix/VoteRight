@@ -22,6 +22,20 @@ export async function createRequest(opts: {
   appealOf?: string;
 }): Promise<{ ok: true; id: string } | { ok: false }> {
   if (opts.type === "appeal" && !opts.appealOf) return { ok: false };
+  if (opts.type === "appeal") {
+    // Audit L11: an appeal must point at the requester's OWN earlier request.
+    if (!/^[0-9a-f-]{36}$/i.test(opts.appealOf!)) return { ok: false };
+    const own = await db().query(`SELECT 1 FROM privacy_requests WHERE id = $1 AND user_id = $2`, [opts.appealOf, opts.userId]);
+    if (own.rowCount === 0) return { ok: false };
+  }
+  // Free text is capped (audit M11: these fields had no length limit).
+  opts = { ...opts, details: opts.details?.slice(0, 4000), responseContact: opts.responseContact?.slice(0, 300) };
+  // At most a handful of open requests per identity.
+  const open = await db().query(
+    `SELECT count(*)::int AS n FROM privacy_requests WHERE user_id = $1 AND status IN ('received','in_progress')`,
+    [opts.userId],
+  );
+  if (open.rows[0].n >= 10) return { ok: false };
   const { rows } = await db().query(
     `INSERT INTO privacy_requests (user_id, request_type, details, response_contact, appeal_of, due_at)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
@@ -106,14 +120,87 @@ export async function adminResolveRequest(
   return { ok: true };
 }
 
+/* What a deletion does with every table that holds a user id (audit M7: the
+   old routine left residence districts, payment links, a working API key and
+   the voter's own free text behind). privacy.test.ts reads docs/SCHEMA.sql
+   and fails if a table with a user-id column is missing from this map, so a
+   new table cannot be added without deciding what deletion does to it.
+
+     delete  = the user's rows are removed
+     scrub   = rows stay, the identifying fields are cleared
+     public  = public, attributed civic acts (10.2); they persist as 'Resident'
+     sever   = the user link is set to NULL */
+export const USER_DATA_TABLES: Record<string, "delete" | "scrub" | "public" | "sever"> = {
+  users: "scrub",
+  user_sessions: "delete",
+  voter_priorities: "delete",
+  argument_agreement_votes: "delete",
+  call_the_question_votes: "delete",
+  thread_reports: "delete",
+  push_tokens: "delete",
+  notifications: "delete",
+  jurisdiction_demand_signals: "delete",
+  verification_records: "delete",
+  api_keys: "delete",
+  priority_wishes: "delete",
+  pending_seat_views: "delete",
+  action_context_log: "delete",
+  alignment_scores: "delete",
+  argument_ratings: "delete",
+  anomaly_flags: "scrub",
+  privacy_requests: "scrub",
+  payment_verifications: "scrub",
+  user_key_events: "scrub",
+  signed_actions: "scrub",
+  referendum_ballot_tokens: "sever",
+  integrity_flags: "sever",
+  arguments: "public",
+  seconds: "public",
+  amendment_seconds: "public",
+  issue_proposals: "public",
+  proposal_amendments: "public",
+  accountability_campaigns: "public",
+  accountability_campaign_supports: "public",
+  campaign_communications: "public",
+  ai_debate_runs: "public",
+};
+
 /** ARCHITECTURE.md §10 deletion: pseudonymize the person, remove private
     signals, sever ballot-token identity. Public civic acts (§10.2 — arguments,
     seconds, proposals, campaign supports) persist, now attributed to
-    'Resident'. Never a physical purge of the public record. */
-export async function executeDeletion(userId: string, requestId: string) {
+    'Resident'. Never a physical purge of the public record.
+
+    Audit M8: the user to erase is read from the request row itself. It used
+    to come from a hidden form field, so an admin (or a stolen admin session)
+    could erase ANY user by posting that user's id with any request id. */
+export async function executeDeletion(
+  requestId: string,
+  actor: string,
+): Promise<{ ok: true } | { ok: false; reason: "not_found" | "not_a_deletion_request" | "not_open" }> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId)) return { ok: false, reason: "not_found" };
   const client = await db().connect();
+  let stripeCustomerId: string | null = null;
   try {
     await client.query("BEGIN");
+    const req = await client.query(
+      `SELECT user_id, request_type, status FROM privacy_requests WHERE id = $1 FOR UPDATE`,
+      [requestId],
+    );
+    if (req.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "not_found" };
+    }
+    if (req.rows[0].request_type !== "deletion") {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "not_a_deletion_request" };
+    }
+    if (!["received", "in_progress"].includes(req.rows[0].status)) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "not_open" };
+    }
+    const userId = req.rows[0].user_id as string;
+    const cust = await client.query(`SELECT stripe_customer_id FROM users WHERE id = $1`, [userId]);
+    stripeCustomerId = (cust.rows[0]?.stripe_customer_id as string | null) ?? null;
     await client.query(
       `UPDATE users
           SET auth_id = 'deleted:' || id,
@@ -121,10 +208,47 @@ export async function executeDeletion(userId: string, requestId: string) {
               email_hash = NULL,
               notification_email = NULL,
               notification_email_verified_at = NULL,
+              -- Audit M7: where the person lives, and their billing link.
+              residence_jurisdiction_id = NULL,
+              congressional_district = NULL, state_senate_district = NULL, state_house_district = NULL,
+              county_council_district = NULL, board_of_education_district = NULL, appellate_circuit = NULL,
+              verification_tier = 'unverified',
+              stripe_customer_id = NULL, subscription_tier = NULL, subscription_status = NULL,
+              subscription_current_period_end = NULL,
               deleted_at = now()
         WHERE id = $1 AND deleted_at IS NULL`,
       [userId],
     );
+    // ── added by the 2026-11-28 audit (M7) ──
+    await client.query(`DELETE FROM user_sessions WHERE user_id = $1`, [userId]);       // every device is signed out
+    await client.query(`DELETE FROM api_keys WHERE user_id = $1`, [userId]);            // the key kept working
+    await client.query(`DELETE FROM priority_wishes WHERE submitter_id = $1 AND linked_axis_id IS NULL`, [userId]); // the voter's own words
+    await client.query(`UPDATE priority_wishes SET statement = '[removed at the author''s request]' WHERE submitter_id = $1`, [userId]);
+    await client.query(`DELETE FROM pending_seat_views WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM action_context_log WHERE user_id = $1`, [userId]);  // hashed network per action
+    await client.query(`DELETE FROM alignment_scores WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM argument_ratings WHERE user_id = $1`, [userId]);
+    await client.query(`UPDATE anomaly_flags SET context_hash = NULL, detail = NULL WHERE user_id = $1`, [userId]);
+    await client.query(`UPDATE user_key_events SET context_hash = NULL WHERE user_id = $1`, [userId]);
+    // The payment row stays as a financial record, without the link to the
+    // card (fingerprint hash) or to the Stripe charge that names the payer.
+    await client.query(
+      `UPDATE payment_verifications
+          SET gateway_transaction_id = NULL, method_fingerprint_hash = NULL, check_reference_code = NULL
+        WHERE user_id = $1`,
+      [userId],
+    );
+    // Signed public acts stay in the chain (they are the public record and
+    // the chain cannot lose rows), but the network digest stored beside each
+    // is personal data and is not part of what the chain hashes. The
+    // append-only trigger allows this one scoped edit.
+    await client.query(`SET LOCAL voteright.allow_history_edit = 'on'`);
+    await client.query(`UPDATE signed_actions SET context_hash = NULL WHERE user_id = $1 AND context_hash IS NOT NULL`, [userId]);
+    await client.query(`SET LOCAL voteright.allow_history_edit = 'off'`);
+    await client.query(`UPDATE integrity_flags SET raised_by_user_id = NULL WHERE raised_by_user_id = $1`, [userId]);
+    // Earlier requests keep their dates and outcome (the statutory record)
+    // but not the free text or contact details the person typed.
+    await client.query(`UPDATE privacy_requests SET details = NULL, response_contact = NULL WHERE user_id = $1`, [userId]);
     await client.query(`DELETE FROM voter_priorities WHERE user_id = $1`, [userId]);
     // Private signals (§10.2): remove the per-user rows; the denormalized
     // per-argument tallies persist without identity.
@@ -171,9 +295,9 @@ export async function executeDeletion(userId: string, requestId: string) {
     await client.query(`UPDATE referendum_ballot_tokens SET user_id = NULL WHERE user_id = $1`, [userId]);
     await client.query(
       `UPDATE privacy_requests SET status = 'completed', resolved_at = now(),
-              resolution_note = 'Deletion executed: account pseudonymized (§10), private signals removed, ballot-token identity severed. Public civic acts persist as ''Resident''.'
+              resolution_note = 'Deletion executed by ' || $2 || ': account pseudonymized (§10), residence, verification, payment links, API keys and private signals removed, ballot-token identity severed. Public civic acts persist as ''Resident''.'
         WHERE id = $1`,
-      [requestId],
+      [requestId, actor],
     );
     await client.query("COMMIT");
   } catch (e) {
@@ -182,4 +306,14 @@ export async function executeDeletion(userId: string, requestId: string) {
   } finally {
     client.release();
   }
+  // After COMMIT, best-effort: stop billing a person we no longer know.
+  if (stripeCustomerId) {
+    try {
+      const { cancelSubscriptionsForCustomer } = await import("./subscriptions");
+      await cancelSubscriptionsForCustomer(stripeCustomerId);
+    } catch (e) {
+      console.error(`deletion ${requestId}: could not cancel Stripe subscriptions for the deleted user: ${(e as Error).message}`);
+    }
+  }
+  return { ok: true };
 }

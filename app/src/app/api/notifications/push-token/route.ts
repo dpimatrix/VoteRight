@@ -8,7 +8,7 @@ import { registerPushToken } from "@/lib/notifications";
 export async function POST(request: Request) {
   const userId = await currentUserId();
   if (!userId) return Response.json({ error: "verify" }, { status: 403 });
-  const b = (await request.json()) as { token?: string };
+  const b = (await request.json().catch(() => ({}))) as { token?: string };
   if (!b.token?.trim()) return Response.json({ error: "invalid" }, { status: 400 });
   await registerPushToken(userId, b.token.trim());
   return Response.json({ ok: true });

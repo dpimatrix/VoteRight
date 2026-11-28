@@ -166,6 +166,7 @@ export async function supportCampaign(
   userId: string,
   tier: string,
   signing?: { signature: string; publicKeyFingerprint: string; contextHash?: string },
+  requestContext?: { ip: string | null; contextHash: string | null },
 ): Promise<"ok" | "signature_invalid" | "not_eligible"> {
   const client = await db().connect();
   try {
@@ -211,6 +212,16 @@ export async function supportCampaign(
        VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
       [campaignId, userId, tier, signedActionId],
     );
+    if (requestContext) {
+      const { flagIfAnomalous } = await import("./anomalyDetection");
+      await flagIfAnomalous(client, {
+        action: "accountability_support",
+        userId,
+        ip: requestContext.ip,
+        contextHash: requestContext.contextHash,
+        relatedId: campaignId,
+      });
+    }
     await client.query(
       `UPDATE accountability_campaigns c SET support_count =
          (SELECT count(*) FROM accountability_campaign_supports s WHERE s.campaign_id = c.id)

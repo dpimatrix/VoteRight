@@ -55,13 +55,15 @@ export interface SubscriptionSettings {
 
 export async function getSubscriptionSettings(): Promise<SubscriptionSettings> {
   const { rows } = await db().query(`SELECT stripe_webhook_secret FROM subscription_settings WHERE id = 1`);
-  return { stripeWebhookSecret: rows[0].stripe_webhook_secret };
+  const { openSecret } = await import("./secrets");
+  return { stripeWebhookSecret: openSecret(rows[0].stripe_webhook_secret) };
 }
 
 export async function updateSubscriptionSettings(opts: { stripeWebhookSecret?: string }): Promise<void> {
   await db().query(
     `UPDATE subscription_settings SET stripe_webhook_secret = COALESCE($1, stripe_webhook_secret), updated_at = now() WHERE id = 1`,
-    [opts.stripeWebhookSecret ?? null],
+    // Encrypted at rest like the other Stripe secrets (audit L11); "" still clears it.
+    [opts.stripeWebhookSecret === undefined ? null : opts.stripeWebhookSecret === "" ? "" : (await import("./secrets")).sealSecret(opts.stripeWebhookSecret)],
   );
 }
 
@@ -133,6 +135,18 @@ export async function createBillingPortalSession(userId: string, returnUrl: stri
   const stripe = await stripeForBilling();
   const session = await stripe.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl });
   return session.url;
+}
+
+/** Cancels every live subscription of a Stripe customer -- used when the
+    person's account is deleted (audit M7: billing used to continue). */
+export async function cancelSubscriptionsForCustomer(customerId: string): Promise<void> {
+  const stripe = await stripeForBilling();
+  const subs = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+  for (const sub of subs.data) {
+    if (["active", "trialing", "past_due", "incomplete", "unpaid"].includes(sub.status)) {
+      await stripe.subscriptions.cancel(sub.id);
+    }
+  }
 }
 
 function tierFromStripeSubscription(sub: Stripe.Subscription): Tier | null {
@@ -215,7 +229,11 @@ export async function verifyApiKey(rawKey: string): Promise<string | null> {
     `UPDATE api_keys SET last_used_at = now() WHERE key_hash = $1 AND revoked_at IS NULL RETURNING user_id`,
     [hashApiKey(rawKey)],
   );
-  return rows[0]?.user_id ?? null;
+  const userId = (rows[0]?.user_id as string | undefined) ?? null;
+  // Audit L2: the key belongs to the Champion tier. It used to keep working
+  // after the subscription was cancelled.
+  if (!userId || !(await hasTierAtLeast(userId, "champion"))) return null;
+  return userId;
 }
 
 /* ── Supporter+ CSV export (§14.1) ── */

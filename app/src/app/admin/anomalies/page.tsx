@@ -10,10 +10,13 @@ const ACTION_LABEL: Record<string, string> = {
   call_the_question: "Calling the question",
   thread_report: "Reporting a debate thread",
   referendum_ballot: "Referendum ballot issuance",
+  accountability_support: "Supporting a campaign",
+  payment_verification: "Payment verification",
 };
 const REASON_LABEL: Record<string, string> = {
   ip_velocity: "Unusual velocity",
   geo_mismatch: "Geographic mismatch",
+  shared_payment_method: "Payment method shared by several identities",
 };
 
 export default async function AnomaliesPage() {

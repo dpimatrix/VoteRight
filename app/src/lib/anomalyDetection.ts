@@ -31,7 +31,10 @@ import { lookup as geoipLookup } from "geoip-lite";
 // than stacking CTQ votes, even though both are "cheap to brigade, smaller
 // N" in the same way ARCHITECTURE.md §9 already flags for calling the
 // question.
-export type AnomalyAction = "address_verification" | "second" | "call_the_question" | "thread_report" | "referendum_ballot";
+export type AnomalyAction =
+  | "address_verification" | "second" | "call_the_question" | "thread_report" | "referendum_ballot"
+  // Added by the 2026-11-28 audit (H3): campaign support had no logging at all.
+  | "accountability_support" | "payment_verification";
 
 interface QueryableClient {
   query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
@@ -47,6 +50,8 @@ const VELOCITY_THRESHOLD: Record<AnomalyAction, number> = {
   call_the_question: 3, // cheaper to brigade than second (smaller N) -- lower threshold
   thread_report: 3, // same reasoning -- a report button is just as cheap to brigade as a vote button
   referendum_ballot: 3,
+  accountability_support: 4,
+  payment_verification: 3,
 };
 
 /** Logs this occurrence (for velocity counting) and flags for review if too
@@ -157,7 +162,7 @@ export async function adminAnomalyQueue() {
       ORDER BY af.created_at DESC`,
   );
   return rows as {
-    id: string; action_type: AnomalyAction; reason: "ip_velocity" | "geo_mismatch"; detail: string | null;
+    id: string; action_type: AnomalyAction; reason: "ip_velocity" | "geo_mismatch" | "shared_payment_method"; detail: string | null;
     date: string; display_name: string;
   }[];
 }

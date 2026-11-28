@@ -8,6 +8,7 @@ import {
   ownerOfValidKey,
   verifySignature,
 } from "@/lib/signing";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 /* Identity recovery (2026-08-19) -- the "restore from a backup" counterpart
    to /api/keys/register, called from clientSigning.ts's
@@ -46,8 +47,9 @@ import {
        also now take before their own checks -- so no concurrent request
        touching this fingerprint can interleave with this one at all. */
 export async function POST(request: Request) {
+  if (!(await allowRequest("key-recover", { perIp: 20, windowMs: HOUR }))) return tooMany();
   const isNativeClient = !!request.headers.get("x-voteright-session");
-  const { publicKey, proofSignature } = (await request.json()) as { publicKey?: string; proofSignature?: string };
+  const { publicKey, proofSignature } = (await request.json().catch(() => ({}))) as { publicKey?: string; proofSignature?: string };
   if (!publicKey || !proofSignature) return Response.json({ error: "publicKey and proofSignature required" }, { status: 400 });
 
   const currentUserId = await currentOrNewUserId();
@@ -99,6 +101,8 @@ export async function POST(request: Request) {
   // 'recovered' event is durably committed. Harmless no-op for a native
   // caller if it also sets a Set-Cookie header -- a client with no cookie
   // jar just ignores it, same as any other response header it doesn't use.
-  const anonId = await adoptIdentity(ownerId);
+  // A native caller stores the new session id itself; never set a cookie on
+  // a header-authenticated request (audit, mobile M1).
+  const anonId = await adoptIdentity(ownerId, { setCookie: !isNativeClient });
   return Response.json({ recovered: true, fingerprint: fp, ...(isNativeClient ? { anonId } : {}) });
 }

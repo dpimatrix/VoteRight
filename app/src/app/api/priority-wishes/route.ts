@@ -1,6 +1,8 @@
 import { currentOrNewUserId, currentUserId } from "@/lib/anon";
 import { listOwnPriorityWishes, submitPriorityWish } from "@/lib/priorityWishes";
 import { redirectTo } from "@/lib/redirect";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
+import { langFrom } from "@/lib/i18n";
 
 /* Priority-Wishes voter endpoint (2026-09-03). No verification tier
    required -- same posture as setting priorities themselves (a per-
@@ -16,12 +18,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!(await allowRequest("wish", { perIp: 10, windowMs: HOUR }))) return tooMany();
   const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
 
   if (isJson) {
     const userId = await currentUserId();
     if (!userId) return Response.json({ error: "no_session" }, { status: 403 });
-    const b = (await request.json()) as { statement?: string };
+    const b = (await request.json().catch(() => ({}))) as { statement?: string };
     const res = await submitPriorityWish(userId, b.statement ?? "");
     if (!res.ok) return Response.json({ error: res.reason }, { status: 400 });
     return Response.json({ ok: true, id: res.id });
@@ -29,7 +32,7 @@ export async function POST(request: Request) {
 
   const userId = await currentOrNewUserId();
   const form = await request.formData();
-  const lang = String(form.get("lang") ?? "en");
+  const lang = langFrom(String(form.get("lang") ?? "en"));
   const res = await submitPriorityWish(userId, String(form.get("statement") ?? ""));
   return redirectTo(`/priorities?lang=${lang}${res.ok ? "&wishSent=1" : `&wishError=${res.reason}`}`, request);
 }

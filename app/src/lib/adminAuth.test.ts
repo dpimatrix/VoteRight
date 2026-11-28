@@ -83,3 +83,43 @@ describe("base32Encode", () => {
     expect(base32Decode(base32Encode(buf)).equals(buf)).toBe(true);
   });
 });
+
+/* Added with the 2026-11-28 audit (H2). */
+import { hashPassword, lockoutMinutes, totpMatchStep, verifyPassword } from "./adminAuth";
+
+describe("admin password (scrypt)", () => {
+  it("verifies the right password and rejects others", () => {
+    const stored = hashPassword("correct horse battery staple");
+    expect(stored.startsWith("scrypt$")).toBe(true);
+    expect(verifyPassword("correct horse battery staple", stored)).toBe(true);
+    expect(verifyPassword("correct horse battery stapl", stored)).toBe(false);
+    expect(verifyPassword("anything", null)).toBe(false);
+    expect(verifyPassword("anything", "not-a-hash")).toBe(false);
+  });
+  it("salts: the same password hashes differently each time", () => {
+    expect(hashPassword("same-password-12")).not.toBe(hashPassword("same-password-12"));
+  });
+});
+
+describe("single-use codes", () => {
+  it("reports which 30-second step a code belongs to", () => {
+    const t = 1_234_567_890_000;
+    const step = totpMatchStep(RFC_SECRET, "005924", t);
+    expect(step).toBe(Math.floor(t / 1000 / 30));
+    // the same code presented one step later still maps to ITS step, so a
+    // caller comparing against the last accepted step refuses the replay
+    expect(totpMatchStep(RFC_SECRET, "005924", t + 30_000)).toBe(step);
+    expect(totpMatchStep(RFC_SECRET, "000000", t)).toBeNull();
+    expect(totpMatchStep(RFC_SECRET, "abc", t)).toBeNull();
+  });
+});
+
+describe("account back-off", () => {
+  it("does not lock for the first four failures, then doubles up to a day", () => {
+    expect([1, 2, 3, 4].map(lockoutMinutes)).toEqual([0, 0, 0, 0]);
+    expect(lockoutMinutes(5)).toBe(15);
+    expect(lockoutMinutes(6)).toBe(30);
+    expect(lockoutMinutes(8)).toBe(120);
+    expect(lockoutMinutes(40)).toBe(24 * 60);
+  });
+});

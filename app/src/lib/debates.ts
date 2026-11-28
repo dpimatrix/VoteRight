@@ -607,32 +607,57 @@ export async function postArgument(opts: {
     first pass, same as the existing text-signing rollout already tolerates
     unsigned posts). Transcoding/validation lives in media.ts; this just
     handles the DB write once a file has already been saved to disk. */
+type MediaError = "too_long" | "too_large" | "invalid" | "processing_failed" | "rate_limited" | "closed" | "not_eligible";
+
+/** Step 1 of a media upload, called BEFORE the request body is read (audit
+    M9). In order of cost: (1) the thread must exist, be open and be in the
+    user's own jurisdiction -- a request for a random or closed thread used to
+    be buffered whole and run through ffmpeg for up to two minutes before
+    failing; (2) attempts are counted, not just finished posts, so parallel
+    or failing uploads cannot slip under the daily limit; (3) at most two
+    uploads are in progress at once, so the body of a third is never read.
+    On success the caller MUST call release() when it is done. */
+export async function beginMediaUpload(
+  threadId: string,
+  userId: string,
+): Promise<{ ok: true; release: () => void } | { ok: false; error: MediaError }> {
+  const { isUuid } = await import("./validate");
+  if (!isUuid(threadId)) return { ok: false, error: "closed" };
+  const gate = await threadGate(db(), threadId, userId);
+  if (gate !== "ok") return { ok: false, error: gate };
+  const { allow, DAY } = await import("./rateLimit");
+  if (!allow(`media-attempt:u:${userId}`, MEDIA_RATE_LIMIT_PER_DAY * 2, DAY)) return { ok: false, error: "rate_limited" };
+  const limit = await db().query(
+    `SELECT count(*)::int AS n FROM arguments
+      WHERE user_id = $1 AND format IN ('audio', 'video') AND created_at > now() - interval '24 hours'`,
+    [userId],
+  );
+  if (limit.rows[0].n >= MEDIA_RATE_LIMIT_PER_DAY) return { ok: false, error: "rate_limited" };
+  if (activeTranscodes >= MAX_CONCURRENT_TRANSCODES) return { ok: false, error: "rate_limited" };
+  activeTranscodes++;
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (!released) {
+        released = true;
+        activeTranscodes--;
+      }
+    },
+  };
+}
+
+/** Step 2: transcode and record. The caller holds a slot from beginMediaUpload(). */
 export async function postMediaArgument(opts: {
   threadId: string;
   userId: string;
   side: "for" | "against" | "neutral_info";
   format: "audio" | "video";
   file: File;
-}): Promise<
-  | { ok: true; id: string }
-  | { ok: false; error: "too_long" | "too_large" | "invalid" | "processing_failed" | "rate_limited" | "closed" | "not_eligible" }
-> {
-  const { isUuid } = await import("./validate");
-  if (!isUuid(opts.threadId)) return { ok: false, error: "closed" };
-  // Audit M9, in order of cost: (1) the thread must exist, be open and be the
-  // user's own jurisdiction BEFORE any transcoding -- a request for a random
-  // or closed thread used to run ffmpeg for up to two minutes and only then
-  // fail; (2) attempts are counted, not just finished posts, so parallel or
-  // failing uploads cannot slip under the daily limit; (3) at most two
-  // transcodes run at once.
+}): Promise<{ ok: true; id: string } | { ok: false; error: MediaError }> {
+  // Re-checked here because the upload itself can take a while.
   const gate = await threadGate(db(), opts.threadId, opts.userId);
   if (gate !== "ok") return { ok: false, error: gate };
-  const { allow, DAY } = await import("./rateLimit");
-  if (!allow(`media-attempt:u:${opts.userId}`, MEDIA_RATE_LIMIT_PER_DAY * 2, DAY)) {
-    return { ok: false, error: "rate_limited" };
-  }
-  // Checked BEFORE any file I/O or ffmpeg work -- a rate-limited user's
-  // request should cost nothing, not write to disk and transcode first.
   const limit = await db().query(
     `SELECT count(*)::int AS n FROM arguments
       WHERE user_id = $1 AND format IN ('audio', 'video') AND created_at > now() - interval '24 hours'`,
@@ -645,8 +670,6 @@ export async function postMediaArgument(opts: {
   const { saveMediaUpload, deleteMediaFile, MediaTooLongError, MediaTooLargeError, MediaInvalidError } =
     await import("./media");
   let saved: Awaited<ReturnType<typeof saveMediaUpload>>;
-  if (activeTranscodes >= MAX_CONCURRENT_TRANSCODES) return { ok: false, error: "rate_limited" };
-  activeTranscodes++;
   try {
     saved = await saveMediaUpload(opts.file, opts.format);
   } catch (e) {
@@ -654,8 +677,6 @@ export async function postMediaArgument(opts: {
     if (e instanceof MediaTooLargeError) return { ok: false, error: "too_large" };
     if (e instanceof MediaInvalidError) return { ok: false, error: "invalid" };
     return { ok: false, error: "processing_failed" };
-  } finally {
-    activeTranscodes--;
   }
   try {
     if (opts.format === "video") {

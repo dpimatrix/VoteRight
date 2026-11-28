@@ -17,6 +17,13 @@ function adminMandateErrorMessage(code: string): string {
   if (code === "not_closed") return "Certify failed — this referendum isn't closed yet (it may have just closed, or reopened, since this page loaded).";
   if (code === "blocked") return "Publish failed — this mandate no longer meets its publish threshold (recheck the numbers below; they may have changed since this page loaded).";
   if (code === "not_found") return "Publish failed — that mandate no longer exists.";
+  if (code === "anomalies_unreviewed") return "Certify blocked — there are unreviewed abuse flags on this referendum's ballots. Review them in Anomaly review first.";
+  if (code === "no_ballots") return "Certify failed — no ballots were cast, so there is no result to certify.";
+  if (code === "invalid") return "Certify failed — a mandate summary is required.";
+  if (code === "schedule_invalid") return "Not scheduled — give a question and a closing time after the opening time.";
+  if (code === "schedule_not_ready") return "Not scheduled — that proposal is not an approved proposal waiting for a referendum.";
+  if (code === "commit_locked") return "Not saved — that commitment already became a tracked promise and is part of the record.";
+  if (code === "commit_invalid") return "Not saved — that commitment or stance was not valid.";
   // Distinct from a "nothing to redact" success (0 rows redacted, a real
   // no-op outcome, not an error): this is specifically "this referendum
   // was never published at all" -- redactReferendumIdentities' own §10.1
@@ -112,7 +119,8 @@ export default async function AdminMandatesPage({
                   </select>
                 </label>
                 <label style={{ flex: 1, fontSize: "0.8rem" }}>
-                  Publish threshold %<input name="threshold_pct" type="number" step="0.1" defaultValue="1.0" style={{ width: "100%" }} />
+                  Publish threshold % (minimum 1.0; at least 25 ballots are also required)
+                  <input name="threshold_pct" type="number" step="0.1" min="1" max="100" defaultValue="1.0" style={{ width: "100%" }} />
                 </label>
               </div>
               <button type="submit">Certify — tally &amp; record mandate (unpublished)</button>

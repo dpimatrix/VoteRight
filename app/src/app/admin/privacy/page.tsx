@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export default async function AdminPrivacyPage({
   searchParams,
 }: {
-  searchParams: Promise<{ deletionNotExecuted?: string }>;
+  searchParams: Promise<{ deletionNotExecuted?: string; deletionError?: string }>;
 }) {
   if (!(await hasAdminAccess("privacy"))) return <AdminAccessDenied screen="privacy" />;
   const sp = await searchParams;
@@ -20,6 +20,15 @@ export default async function AdminPrivacyPage({
           That request can&apos;t be marked Complete yet — it&apos;s a deletion request and the §10 pseudonymization
           hasn&apos;t actually been executed. Use &quot;Execute deletion&quot; below instead; it marks the request
           complete as part of actually performing the deletion.
+        </p>
+      )}
+      {sp.deletionError && (
+        <p className="nopos" role="alert">
+          Deletion was not executed: {sp.deletionError === "not_a_deletion_request"
+            ? "that request is not a deletion request."
+            : sp.deletionError === "not_open"
+              ? "that request is already resolved."
+              : "the request was not found."}
         </p>
       )}
       <p className="sub">
@@ -65,7 +74,6 @@ export default async function AdminPrivacyPage({
               {q.request_type === "deletion" && !q.already_deleted && (
                 <form method="post" action={`/api/admin/privacy/${q.id}`} style={{ marginTop: "0.4rem" }}>
                   <input type="hidden" name="action" value="execute_deletion" />
-                  <input type="hidden" name="subject_user_id" value={q.subject_user_id} />
                   <button type="submit" style={{ width: "100%" }}>
                     Execute deletion — §10 pseudonymization (irreversible)
                   </button>

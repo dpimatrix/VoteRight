@@ -2,6 +2,7 @@ import { requestContextOf } from "@/lib/requestContext";
 import { currentOrNewUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
 import { canonicalKeyProofPayload, fingerprint, verifySignature } from "@/lib/signing";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 /* Registers a participant's signing public key (client-generated Ed25519 keypair,
    private key never sent — see docs/ARCHITECTURE.md §10 non-repudiation design).
@@ -24,7 +25,8 @@ import { canonicalKeyProofPayload, fingerprint, verifySignature } from "@/lib/si
    userId -- closes it: only whoever actually holds the private key can ever
    produce a valid one, for any session. */
 export async function POST(request: Request) {
-  const { publicKey, proofSignature } = (await request.json()) as { publicKey?: string; proofSignature?: string };
+  if (!(await allowRequest("key-register", { perIp: 30, windowMs: HOUR }))) return tooMany();
+  const { publicKey, proofSignature } = (await request.json().catch(() => ({}))) as { publicKey?: string; proofSignature?: string };
   if (!publicKey || !proofSignature) return Response.json({ error: "publicKey and proofSignature required" }, { status: 400 });
 
   const userId = await currentOrNewUserId();

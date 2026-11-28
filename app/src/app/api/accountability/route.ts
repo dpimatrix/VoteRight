@@ -1,6 +1,8 @@
 import { redirectTo } from "@/lib/redirect";
 import { createCampaign, creatableTargets, listCampaigns } from "@/lib/accountability";
 import { currentUserId, verifiedUserId } from "@/lib/anon";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
+import { langFrom } from "@/lib/i18n";
 
 export async function GET() {
   const userId = await currentUserId();
@@ -9,12 +11,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!(await allowRequest("campaign", { perIp: 20, windowMs: HOUR }))) return tooMany();
   const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
   const userId = await verifiedUserId();
 
   if (isJson) {
     if (!userId) return Response.json({ error: "verify" }, { status: 403 });
-    const b = (await request.json()) as {
+    const b = (await request.json().catch(() => ({}))) as {
       targetType?: "politician" | "charter_or_law_change";
       pathwayId?: string;
       politicianId?: string;
@@ -35,7 +38,7 @@ export async function POST(request: Request) {
   }
 
   const form = await request.formData();
-  const lang = String(form.get("lang") ?? "en");
+  const lang = langFrom(String(form.get("lang") ?? "en"));
   if (!userId) return redirectTo(`/verify?lang=${lang}`, request);
   const res = await createCampaign({
     userId,

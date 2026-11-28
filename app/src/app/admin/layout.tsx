@@ -1,12 +1,14 @@
 import Link from "next/link";
-import { isAdmin } from "@/lib/adminAuth";
+import { currentAdmin, MIN_PASSWORD_LENGTH } from "@/lib/adminAuth";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const ok = await isAdmin();
+  const admin = await currentAdmin();
+  const ok = admin !== null;
+  const needsPassword = admin?.mustSetPassword === true;
   return (
     <div className="pagepad">
       <div className="topbar" style={{ position: "static", margin: "0 -1rem" }}>
@@ -27,10 +29,25 @@ export default async function AdminLayout({
         <span>🔒</span>
         <span>
           Internal tool — trusted, trained operators. English-only by design (the voter
-          product is bilingual). Every action lands in an append-only event log.
+          product is bilingual). Decisions that publish or remove something record the
+          acting admin.
         </span>
       </div>
-      {ok ? (
+      {needsPassword ? (
+        <div className="card">
+          <div className="pagetitle" style={{ marginTop: 0 }}>Set your password</div>
+          <p className="sub">
+            Admin sign-in now needs a password as well as the authenticator code. Choose one
+            of at least {MIN_PASSWORD_LENGTH} characters before continuing. Nothing else in
+            the console is available until this is done.
+          </p>
+          <form className="admform" method="post" action="/api/admin/password" style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <input type="password" name="new_password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} placeholder="New password" aria-label="New password" required />
+            <input type="password" name="confirm_password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} placeholder="Repeat the password" aria-label="Repeat the password" required />
+            <button type="submit">Save password</button>
+          </form>
+        </div>
+      ) : ok ? (
         children
       ) : (
         <div className="card">
@@ -45,6 +62,13 @@ export default async function AdminLayout({
             />
             <input
               type="password"
+              name="password"
+              autoComplete="current-password"
+              placeholder="Password"
+              aria-label="Password"
+            />
+            <input
+              type="password"
               name="token"
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -54,9 +78,11 @@ export default async function AdminLayout({
             <button type="submit">Enter</button>
           </form>
           <p className="nopos">
-            Each admin has their own account and authenticator enrollment (2026-08-19 — see
-            db/bootstrap-admin.mjs for the first one). Sessions last 12 hours. Local dev without a
-            configured account falls back to the ADMIN_TOKEN value with an empty username field.
+            Each admin has their own account, password and authenticator enrollment (see
+            db/bootstrap-admin.mjs for the first one). An account that has no password yet
+            signs in with its code alone and is asked to set one. Sessions last 12 hours.
+            Repeated wrong codes lock the account for a growing time. Local dev: set
+            ALLOW_DEV_ADMIN=1 to use the ADMIN_TOKEN value with an empty username field.
           </p>
         </div>
       )}

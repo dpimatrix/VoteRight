@@ -2,6 +2,9 @@ import { paymentVerifiedUserId, verifiedUserId } from "@/lib/anon";
 import { ctqVote } from "@/lib/debates";
 import { redirectTo } from "@/lib/redirect";
 import { requestContextOf } from "@/lib/requestContext";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
+import { isUuid, safeBackPath } from "@/lib/validate";
+import { langFrom } from "@/lib/i18n";
 
 /* Restored 2026-08-24 (migration 094) after being removed in migration 093
    -- see debates.ts's ctqVote() header comment for why the underlying
@@ -9,7 +12,9 @@ import { requestContextOf } from "@/lib/requestContext";
    thread id, matching second/report's own convention for thread-scoped
    actions under /api/debates/[id]/. */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!(await allowRequest("ctq", { perIp: 60, windowMs: HOUR }))) return tooMany();
   const { id: threadId } = await params;
+  if (!isUuid(threadId)) return Response.json({ error: "not_found" }, { status: 404 });
   const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
   // Debate participation (2026-08-19) requires payment_verified specifically
   // -- see anon.ts's paymentVerifiedUserId() doc comment.
@@ -23,8 +28,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const form = await request.formData();
-  const lang = String(form.get("lang") ?? "en");
-  const back = String(form.get("back") ?? "/debates");
+  const lang = langFrom(String(form.get("lang") ?? "en"));
+  const back = safeBackPath(String(form.get("back") ?? "/debates"), "/debates");
   if (!userId) return redirectTo((await verifiedUserId()) ? `/verify/payment?lang=${lang}` : `/verify?lang=${lang}`, request);
   // Found live 2026-08-29: this used to discard ctqVote()'s own {ok: false}
   // entirely -- reachable via the same class of race every other action on

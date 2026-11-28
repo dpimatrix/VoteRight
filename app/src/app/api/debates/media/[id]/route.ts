@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
-import { isAdmin } from "@/lib/adminAuth";
+import { hasAdminAccess } from "@/lib/adminAuth";
 import { currentUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
 import { contentTypeFor, mediaFilePath } from "@/lib/media";
@@ -30,7 +30,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return new Response("Not found", { status: 404 });
   }
 
-  const [userId, admin] = await Promise.all([currentUserId(), isAdmin()]);
+  const [userId, admin] = await Promise.all([currentUserId(), hasAdminAccess("moderation")]); // only moderators, not any admin (audit L11)
   if (arg.moderation_status !== "approved" && arg.user_id !== userId && !admin) {
     // 404, not 403 — don't confirm to a non-author that this id exists at all.
     return new Response("Not found", { status: 404 });

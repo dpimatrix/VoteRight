@@ -1,6 +1,6 @@
 import { hasAdminAccess } from "@/lib/adminAuth";
 import { AdminAccessDenied } from "@/components/AdminAccessDenied";
-import { adminPendingCheckQueue, formatFeeCents, getPaymentSettings } from "@/lib/paymentVerification";
+import { adminHeldPayments, adminPendingCheckQueue, formatFeeCents, getPaymentSettings } from "@/lib/paymentVerification";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +13,7 @@ export default async function PaymentSettingsPage() {
   if (!(await hasAdminAccess("payments"))) return <AdminAccessDenied screen="payments" />;
   const settings = await getPaymentSettings();
   const queue = await adminPendingCheckQueue();
+  const held = await adminHeldPayments();
   const ready = Boolean(settings.feeCents && settings.stripe);
 
   return (
@@ -131,6 +132,29 @@ export default async function PaymentSettingsPage() {
 
       <div className="grouph" style={{ marginTop: "1.2rem" }}>Pending checks — reconcile by hand</div>
       {queue.length === 0 && <p className="nopos">No checks awaiting reconciliation.</p>}
+      {held.length > 0 && (
+        <>
+          <div className="pagetitle" style={{ marginTop: "1.5rem" }}>Payments held for review</div>
+          <p className="sub">
+            These payments succeeded, but the same card or bank account had already verified two other
+            identities, so the person was not promoted. Release one if it is plausible (a third adult in a
+            household). To decline, refund the charge in Stripe; the refund closes the record here.
+          </p>
+          {held.map((h) => (
+            <div className="card" key={h.id}>
+              <div style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap" }}>
+                <strong style={{ flex: 1 }}>{h.method.toUpperCase()} · {formatFeeCents(h.amount_cents)}</strong>
+                <span className="cover">shared with {h.shared_with} other identities</span>
+                <span className="cover">{h.created_at}</span>
+              </div>
+              <form method="post" action={`/api/admin/payment-verifications/${h.id}`} style={{ marginTop: "0.5rem" }}>
+                <input type="hidden" name="action" value="release" />
+                <button className="btn" type="submit">Release &amp; verify</button>
+              </form>
+            </div>
+          ))}
+        </>
+      )}
       {queue.map((q) => (
         <div className="card" key={q.id}>
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap" }}>

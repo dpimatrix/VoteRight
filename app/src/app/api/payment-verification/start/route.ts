@@ -1,5 +1,6 @@
 import { verifiedUserId } from "@/lib/anon";
 import { PaymentNotConfigured, startCardPayment } from "@/lib/paymentVerification";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 /* Requires address_verified FIRST (verifiedUserId(), not the stricter
    paymentVerifiedUserId()) -- payment is an ADDITIONAL identity-strength
@@ -10,6 +11,7 @@ import { PaymentNotConfigured, startCardPayment } from "@/lib/paymentVerificatio
 export async function POST() {
   const userId = await verifiedUserId();
   if (!userId) return Response.json({ error: "verify" }, { status: 403 });
+  if (!(await allowRequest("pay-start", { userId, perIp: 30, perUser: 10, windowMs: HOUR }))) return tooMany();
   try {
     const result = await startCardPayment(userId);
     return Response.json(result);

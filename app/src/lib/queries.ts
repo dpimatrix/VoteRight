@@ -234,16 +234,9 @@ export async function politicianJurisdiction(politicianId: string): Promise<{ ju
    is unknown until they verify a real address (verifyAddress in debates.ts). Assuming
    a county here (as the pilot-only version did) would be actively wrong for anyone
    outside whatever county happened to be hardcoded. */
-export async function ensureUser(anonId: string): Promise<string> {
-  const { rows } = await db().query(
-    `INSERT INTO users (auth_id, residence_jurisdiction_id)
-     VALUES ($1, NULL)
-     ON CONFLICT (auth_id) DO UPDATE SET auth_id = EXCLUDED.auth_id
-     RETURNING id`,
-    [`anon:${anonId}`],
-  );
-  return rows[0].id as string;
-}
+/* The session -> user lookup that lived here (ensureUser) moved to
+   anon.ts's resolveSession() with the 2026-11-28 audit: session ids are no
+   longer stored in the clear on the users row (migration 120). */
 
 export interface PriorityInput {
   axisId: string;

@@ -1,6 +1,7 @@
 import { currentOrNewUserId } from "@/lib/anon";
 import { startDonationCheckout } from "@/lib/donations";
 import { redirectTo, siteOrigin } from "@/lib/redirect";
+import { allowRequest, HOUR, tooMany } from "@/lib/rateLimit";
 
 /* Voluntary donation checkout (migration 099, replacing the admin-pasted
    Stripe Payment Links from 098 -- see startDonationCheckout's own comment).
@@ -19,6 +20,7 @@ import { redirectTo, siteOrigin } from "@/lib/redirect";
    Session URL back to open in an in-app browser (ExternalLink's underlying
    mechanism) instead of following a redirect itself. */
 export async function POST(request: Request) {
+  if (!(await allowRequest("donate", { perIp: 20, windowMs: HOUR }))) return tooMany();
   await currentOrNewUserId();
   const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
   const origin = siteOrigin(request);
@@ -31,7 +33,7 @@ export async function POST(request: Request) {
   let amountDollars: number;
   let lang: string;
   if (isJson) {
-    const b = (await request.json()) as { amountDollars?: number; lang?: string };
+    const b = (await request.json().catch(() => ({}))) as { amountDollars?: number; lang?: string };
     amountDollars = Number(b.amountDollars);
     lang = b.lang ?? "en";
   } else {
