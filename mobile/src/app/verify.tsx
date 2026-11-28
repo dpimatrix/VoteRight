@@ -1,5 +1,5 @@
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useState } from 'react';
+import { useRouter, type Href } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
@@ -8,7 +8,7 @@ import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { WEB_URL } from '@/constants/Config';
-import { post } from '@/services/api';
+import { errorCode, get, post } from '@/services/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
 import { t, tf } from '@/lib/i18n';
@@ -19,7 +19,23 @@ export default function VerifyScreen() {
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const { lang } = useLanguagePreference();
   const d = t(lang);
-  const { currentResidence } = useLocalSearchParams<{ currentResidence?: string }>();
+  // Audit 2026-11-28 (mobile L1): the "Currently verified as ..." line used to
+  // print a URL parameter as is, so a crafted link
+  // (voteright://verify?currentResidence=anything) could put any text there.
+  // The name now comes from the server for this identity; the parameter is
+  // ignored.
+  const [currentResidence, setCurrentResidence] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    get<{ residenceName: string | null }>('/api/ballot')
+      .then((res) => {
+        if (!cancelled) setCurrentResidence(res.residenceName ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [address, setAddress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,13 +62,15 @@ export default function VerifyScreen() {
     setError(null);
     try {
       const res = await post<{
-        outcome: 'ok' | 'ok_county_not_seeded' | 'bad_format' | 'no_match' | 'outside' | 'resolver_unavailable';
+        outcome: 'ok' | 'ok_county_not_seeded' | 'bad_format' | 'no_match' | 'outside' | 'resolver_unavailable' | 'address_limit';
         demandThreshold?: number;
       }>('/api/verify', { address });
       if (res.outcome === 'ok' || res.outcome === 'ok_county_not_seeded') {
         setCountyNotSeeded(res.outcome === 'ok_county_not_seeded');
         setDemandThreshold(res.demandThreshold ?? null);
         setJustVerified(address);
+      } else if (res.outcome === 'address_limit') {
+        setError(d.verify_err_address_limit);
       } else if (res.outcome === 'outside') {
         setError(d.outside_error);
       } else if (res.outcome === 'resolver_unavailable') {
@@ -67,7 +85,7 @@ export default function VerifyScreen() {
       }
     } catch (e) {
       console.error('Verify failed:', e);
-      setError(d.generic_error);
+      setError(errorCode(e) === 'rate_limited' ? d.verify_rate_limited : d.generic_error);
     } finally {
       setBusy(false);
     }

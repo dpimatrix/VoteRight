@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AdvisoryDisclosure } from '@/components/AdvisoryDisclosure';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { ensureSession, get, hasSession } from '@/services/api';
@@ -40,6 +41,9 @@ interface MandateDetail {
   office: string | null;
   referendum_id: string;
   question_text: string;
+  // The server has always sent this; the screen never declared or showed it
+  // (audit 2026-11-28, mobile H5).
+  disclosure_text?: string | null;
   commitments: Commitment[];
   results: Tally;
 }
@@ -66,7 +70,7 @@ export default function MandateScreen() {
       (async () => {
         try {
           if (!(await hasSession())) await ensureSession();
-          const res = await get<MandateDetail>(`/api/mandates/${id}`);
+          const res = await get<MandateDetail>(`/api/mandates/${encodeURIComponent(String(id))}`);
           if (!cancelled) setM(res);
         } catch (e) {
           console.error('Mandate load failed:', e);
@@ -104,6 +108,8 @@ export default function MandateScreen() {
         <ThemedText type="small" themeColor="textSecondary">
           {m.office ?? ''} · {m.question_text}
         </ThemedText>
+
+        <AdvisoryDisclosure text={m.disclosure_text} />
 
         <View style={[styles.card, { backgroundColor: colors.backgroundElement }]}>
           <ThemedText type="smallBold">{d.results_h}</ThemedText>

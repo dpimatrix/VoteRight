@@ -3,12 +3,13 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AdvisoryDisclosure } from '@/components/AdvisoryDisclosure';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
-import { ensureSession, get, hasSession, post } from '@/services/api';
+import { ensureSession, errorCode, get, hasSession, post } from '@/services/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
-import { t, tf } from '@/lib/i18n';
+import { serverMessage, t, tf } from '@/lib/i18n';
 
 interface TallyCount {
   choice: string;
@@ -54,12 +55,16 @@ export default function ReferendumScreen() {
   const [busy, setBusy] = useState(false);
   const [notEligible, setNotEligible] = useState(false);
   const [tooRecent, setTooRecent] = useState(false);
+  // Audit 2026-11-28 (mobile M3): refusals on this screen were silent. The
+  // server answers 200 with an "outcome", and the app never read it -- a
+  // refused ballot looked like a tap that did nothing.
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       if (!(await hasSession())) await ensureSession();
       const [r, who] = await Promise.all([
-        get<ReferendumDetail>(`/api/referenda/${id}`),
+        get<ReferendumDetail>(`/api/referenda/${encodeURIComponent(String(id))}`),
         get<{ tier: string }>('/api/whoami'),
       ]);
       setRef(r);
@@ -86,16 +91,21 @@ export default function ReferendumScreen() {
     setBusy(true);
     setNotEligible(false);
     setTooRecent(false);
+    setActionError(null);
     try {
       const res = await post<{ outcome: 'ok' | 'not_open' | 'not_eligible' | 'too_recent' }>(
-        `/api/referenda/${id}/ballot`,
+        `/api/referenda/${encodeURIComponent(String(id))}/ballot`,
         {},
       );
       if (res.outcome === 'not_eligible') setNotEligible(true);
       if (res.outcome === 'too_recent') setTooRecent(true);
+      if (res.outcome === 'not_open') setActionError(d.ref_not_open);
       await load();
     } catch (e) {
       console.error('Ballot request failed:', e);
+      const code = errorCode(e);
+      if (code === 'verify') router.push('/verify');
+      else setActionError(serverMessage(code, d));
     } finally {
       setBusy(false);
     }
@@ -107,11 +117,21 @@ export default function ReferendumScreen() {
   // anywhere but this one endpoint.
   async function vote(choice: string) {
     setBusy(true);
+    setActionError(null);
     try {
-      await post(`/api/referenda/${id}/vote`, { choice });
+      const res = await post<{ outcome: 'ok' | 'no_token' | 'already' | 'closed' }>(
+        `/api/referenda/${encodeURIComponent(String(id))}/vote`,
+        { choice },
+      );
+      // Only the OUTCOME is read and shown; the choice itself is never kept.
+      if (res.outcome === 'closed') setActionError(d.ref_vote_closed);
+      else if (res.outcome === 'no_token') setActionError(d.ref_vote_no_token);
+      else if (res.outcome === 'already') setActionError(d.ref_vote_already);
       await load();
-    } catch (e) {
-      console.error('Vote failed:', e);
+    } catch {
+      // Deliberately no console.error of the error object here: nothing about
+      // a vote request is logged on this device (10.1).
+      setActionError(d.srv_generic);
     } finally {
       setBusy(false);
     }
@@ -145,9 +165,12 @@ export default function ReferendumScreen() {
           {ref.topic} · {ref.proposal_title}
         </ThemedText>
 
-        <View style={[styles.disclosure, { borderColor: colors.textSecondary }]}>
-          <ThemedText type="small">{ref.disclosure_text}</ThemedText>
-        </View>
+        <AdvisoryDisclosure text={ref.disclosure_text} />
+        {actionError && (
+          <ThemedText type="small" accessibilityRole="alert">
+            {actionError}
+          </ThemedText>
+        )}
 
         <ThemedText type="small">{ref.proposal_body}</ThemedText>
         <Pressable onPress={() => router.push({ pathname: '/debates/[id]', params: { id: ref.proposal_id } })}>

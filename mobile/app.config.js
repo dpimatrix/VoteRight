@@ -27,7 +27,11 @@ export default ({ config }) => {
       [
         "expo-image-picker",
         {
-          cameraPermission: "VoteRight needs camera access to record a video debate argument.",
+          // One sentence covering BOTH uses (audit 2026-11-28, mobile L8): this
+          // plugin overwrites app.json's NSCameraUsageDescription, which
+          // mentioned card scanning, so the final text named only one of the
+          // two things the camera is used for.
+          cameraPermission: "VoteRight uses the camera to record a video debate argument, and to scan your payment card if you choose to during payment verification.",
           microphonePermission: "VoteRight needs microphone access to record a video debate argument.",
           photosPermission: "VoteRight needs photo library access to choose an existing video for a debate argument.",
         },

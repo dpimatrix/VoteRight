@@ -6,10 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
-import { ensureSession, get, hasSession, post } from '@/services/api';
+import { ensureSession, errorCode, get, hasSession, post } from '@/services/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
-import { t, tf } from '@/lib/i18n';
+import { serverMessage, t, tf } from '@/lib/i18n';
 
 interface NotificationRow {
   id: string;
@@ -38,13 +38,26 @@ export default function NotificationsScreen() {
   const [data, setData] = useState<NotificationsResponse | null>(null);
   const [emailInput, setEmailInput] = useState('');
   const [busy, setBusy] = useState(false);
+  // Audit 2026-11-28 (mobile M4, M3): load() had no try/catch, so any failed
+  // request left this screen on its spinner forever (and an unhandled
+  // rejection behind it); a refused email address showed nothing at all.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!(await hasSession())) await ensureSession();
-    const res = await get<NotificationsResponse>('/api/notifications');
+    setLoadFailed(false);
+    let res: NotificationsResponse;
+    try {
+      if (!(await hasSession())) await ensureSession();
+      res = await get<NotificationsResponse>('/api/notifications');
+    } catch (e) {
+      console.error('Notifications load failed:', e);
+      setLoadFailed(true);
+      return;
+    }
     setData(res);
     setEmailInput(res.email ?? '');
-  }, []);
+  }, [setEmailInput]);
 
   useFocusEffect(
     useCallback(() => {
@@ -60,11 +73,18 @@ export default function NotificationsScreen() {
 
   async function saveEmail() {
     setBusy(true);
+    setEmailError(null);
     try {
       await post('/api/notifications/email', { email: emailInput.trim() });
       await load();
     } catch (e) {
       console.error('Saving notification email failed:', e);
+      const code = errorCode(e);
+      setEmailError(
+        code === 'invalid' || code === 'invalid_email' ? d.notif_email_invalid
+        : code === 'unconfigured' || code === 'not_configured' ? d.notif_email_unavailable
+        : serverMessage(code, d),
+      );
     } finally {
       setBusy(false);
     }
@@ -72,7 +92,7 @@ export default function NotificationsScreen() {
 
   async function markRead(id: string) {
     try {
-      await post(`/api/notifications/${id}/read`, {});
+      await post(`/api/notifications/${encodeURIComponent(String(id))}/read`, {});
       await load();
     } catch (e) {
       console.error('Marking notification read failed:', e);
@@ -91,7 +111,16 @@ export default function NotificationsScreen() {
   if (!data) {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-        <ActivityIndicator style={styles.spinner} />
+        {loadFailed ? (
+          <View style={{ padding: Spacing.four, gap: Spacing.three }}>
+            <ThemedText type="small">{d.notif_load_error}</ThemedText>
+            <Pressable onPress={() => void load()}>
+              <ThemedText type="linkPrimary">{d.retry_btn}</ThemedText>
+            </Pressable>
+          </View>
+        ) : (
+          <ActivityIndicator style={styles.spinner} />
+        )}
       </SafeAreaView>
     );
   }
@@ -122,6 +151,11 @@ export default function NotificationsScreen() {
           <Pressable disabled={busy} onPress={saveEmail} style={[styles.actionBtn, { backgroundColor: colors.evidence }]}>
             <ThemedText type="smallBold">{d.notif_email_save}</ThemedText>
           </Pressable>
+          {emailError && (
+            <ThemedText type="small" accessibilityRole="alert">
+              {emailError}
+            </ThemedText>
+          )}
         </View>
       </View>
 

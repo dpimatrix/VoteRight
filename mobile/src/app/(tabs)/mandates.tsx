@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AdvisoryDisclosure } from '@/components/AdvisoryDisclosure';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { ensureSession, get, hasSession } from '@/services/api';
@@ -92,6 +93,7 @@ export default function MandatesScreen() {
         <ThemedText type="small" themeColor="textSecondary">
           {d.mandates_sub}
         </ThemedText>
+        <AdvisoryDisclosure />
 
         {!referenda && !error && <ActivityIndicator style={styles.spinner} />}
         {error && (

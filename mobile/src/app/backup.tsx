@@ -28,7 +28,11 @@ import {
 // Matches the disabled-until check on the export button below -- pulled
 // out to a constant so the displayed requirement and the actual gate can
 // never quietly drift apart.
-const MIN_PASSPHRASE_LEN = 8;
+// 12, not 8 (audit 2026-11-28, mobile L7): this passphrase is the only thing
+// protecting a file that is a PERMANENT credential for the identity -- there
+// is no revoke or rotate in the app yet -- and the file is handed to the OS
+// share sheet, so it may end up in email or cloud storage.
+const MIN_PASSPHRASE_LEN = 12;
 
 export default function BackupScreen() {
   const router = useRouter();
@@ -46,7 +50,9 @@ export default function BackupScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    ensureSigningKey().then(({ fingerprint: fp }) => setFingerprint(fp));
+    ensureSigningKey()
+      .then(({ fingerprint: fp }) => setFingerprint(fp))
+      .catch((e) => console.error('Loading the signing key failed:', e));
   }, []);
 
   function resetForm() {
@@ -74,7 +80,17 @@ export default function BackupScreen() {
       // in this app's own cache with no way for the user to retrieve it,
       // while still seeing "Backup ready."
       if (!(await Sharing.isAvailableAsync())) throw new Error('sharing unavailable on this device');
-      await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: d.key_export_share_title });
+      try {
+        await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: d.key_export_share_title });
+      } finally {
+        // The share sheet has taken its copy; do not leave another one lying
+        // in this app's cache folder (audit L7).
+        try {
+          file.delete();
+        } catch {
+          // already gone
+        }
+      }
       setMessage(d.key_export_ok);
       resetForm();
     } catch (e) {

@@ -71,6 +71,19 @@ export async function registerForPushNotifications(): Promise<void> {
   }
 }
 
+/** Stops pushes for the CURRENT identity reaching this device -- called
+    before signing out or resetting the identity (audit 2026-11-28, mobile
+    L6/H1: the token was never unregistered, so a device kept receiving the
+    old identity's notifications). Best-effort; never throws. */
+export async function unregisterPushToken(): Promise<void> {
+  if (!lastToken) return;
+  try {
+    await post('/api/notifications/push-token', { token: lastToken, remove: true });
+  } catch (e) {
+    console.error('Push token unregistration failed:', e);
+  }
+}
+
 /** Re-POSTs this device's last-known Expo push token under whatever
     identity is current RIGHT NOW -- for call sites (signing.ts's
     importEncryptedBackup, on a successful recovery) that switch the active

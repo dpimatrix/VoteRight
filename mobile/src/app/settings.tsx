@@ -1,5 +1,5 @@
 import { useRouter, type Href } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ExternalLink } from '@/components/external-link';
@@ -32,8 +32,11 @@ export default function SettingsScreen() {
   ];
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <View style={styles.content}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['bottom']}>
+      {/* A ScrollView (audit 2026-11-28, mobile L2): this was a plain View with
+          about ten rows, so on a small phone or with large text the last rows
+          -- Backup and Privacy -- could not be reached at all. */}
+      <ScrollView contentContainerStyle={styles.content}>
         <ThemedText type="smallBold">{d.appearance_h}</ThemedText>
         <View style={styles.group}>
           {THEME_OPTIONS.map((o) => (
@@ -151,6 +154,12 @@ export default function SettingsScreen() {
             natively -- one copy to keep accurate, not two. */}
         <ThemedText type="smallBold">{d.about_h}</ThemedText>
         <View style={styles.group}>
+          {/* Native, and tied to THIS app's identity (audit H3): requesting a
+              copy or deletion, and signing this phone out. The web privacy
+              page below is the policy text only. */}
+          <Pressable onPress={() => router.push('/my-data' as Href)} style={[styles.row, { backgroundColor: colors.backgroundElement }]}>
+            <ThemedText type="small">{d.mydata_row}</ThemedText>
+          </Pressable>
           {/* Runtime-built external URL -- expo-router's typed routes only
               statically recognize literal href strings, not one built from
               WEB_URL at runtime, even though it's a perfectly valid href. */}
@@ -158,7 +167,7 @@ export default function SettingsScreen() {
             <ThemedText type="small">{d.privacy_link}</ThemedText>
           </ExternalLink>
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }

@@ -5,10 +5,10 @@ import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
-import { ensureSession, get, hasSession, post } from '@/services/api';
+import { ensureSession, errorCode, get, hasSession, post } from '@/services/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
-import { t, tf } from '@/lib/i18n';
+import { serverMessage, t, tf } from '@/lib/i18n';
 
 interface Campaign {
   id: string;
@@ -72,6 +72,16 @@ export default function AccountabilityScreen() {
   const [reformDescription, setReformDescription] = useState('');
   const [reformCitation, setReformCitation] = useState('');
   const [busy, setBusy] = useState(false);
+  // Audit 2026-11-28 (mobile M3): a refused campaign ({ ok: false, reason })
+  // and a thrown error were both silent -- the form simply stayed put.
+  const [createError, setCreateError] = useState<string | null>(null);
+  const campaignError = (reason: string | null | undefined): string =>
+    reason === 'citation_required' ? d.camp_err_citation_required
+    : reason === 'citation' ? d.camp_err_citation
+    : reason === 'description' ? d.camp_err_description
+    : reason === 'title' ? d.camp_err_title
+    : reason === 'pathway' || reason === 'politician' || reason === 'pathway_mismatch' ? d.camp_err_scope
+    : serverMessage(reason ?? null, d);
 
   useFocusEffect(
     useCallback(() => {
@@ -154,7 +164,7 @@ export default function AccountabilityScreen() {
       return;
     }
     get<{ matches: SimilarCampaign[] }>(
-      `/api/accountability/similar?targetType=politician&pathwayId=${pathwayId}&politicianId=${politicianId}`,
+      `/api/accountability/similar?targetType=politician&pathwayId=${encodeURIComponent(String(pathwayId))}&politicianId=${encodeURIComponent(String(politicianId))}`,
     )
       .then((res) => setSimilarPolitician(res.matches ?? []))
       .catch(() => setSimilarPolitician([]));
@@ -163,17 +173,22 @@ export default function AccountabilityScreen() {
   async function submitPoliticianCampaign() {
     if (!pathwayId || !politicianId || politicianDescription.trim().length === 0) return;
     setBusy(true);
+    setCreateError(null);
     try {
-      const res = await post<{ ok: boolean; id?: string }>('/api/accountability', {
+      const res = await post<{ ok: boolean; id?: string; reason?: string }>('/api/accountability', {
         targetType: 'politician',
         pathwayId,
         politicianId,
         description: politicianDescription,
-        citationUrl: politicianCitation || undefined,
+        citationUrl: politicianCitation.trim() || undefined,
       });
       if (res.ok && res.id) router.push({ pathname: '/accountability/[id]', params: { id: res.id } });
+      else setCreateError(campaignError(res.reason ?? 'invalid'));
     } catch (e) {
       console.error('Campaign create failed:', e);
+      const code = errorCode(e);
+      if (code === 'verify') router.push('/verify');
+      else setCreateError(campaignError(code));
     } finally {
       setBusy(false);
     }
@@ -182,17 +197,22 @@ export default function AccountabilityScreen() {
   async function submitReformCampaign() {
     if (!petitionPathway || reformTitle.trim().length === 0 || reformDescription.trim().length === 0) return;
     setBusy(true);
+    setCreateError(null);
     try {
-      const res = await post<{ ok: boolean; id?: string }>('/api/accountability', {
+      const res = await post<{ ok: boolean; id?: string; reason?: string }>('/api/accountability', {
         targetType: 'charter_or_law_change',
         pathwayId: petitionPathway.id,
         reformTitle,
         description: reformDescription,
-        citationUrl: reformCitation || undefined,
+        citationUrl: reformCitation.trim() || undefined,
       });
       if (res.ok && res.id) router.push({ pathname: '/accountability/[id]', params: { id: res.id } });
+      else setCreateError(campaignError(res.reason ?? 'invalid'));
     } catch (e) {
       console.error('Campaign create failed:', e);
+      const code = errorCode(e);
+      if (code === 'verify') router.push('/verify');
+      else setCreateError(campaignError(code));
     } finally {
       setBusy(false);
     }
@@ -203,6 +223,14 @@ export default function AccountabilityScreen() {
       <ThemedText type="title" style={styles.title}>
         {d.accountability_title}
       </ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        {d.camp_review_note}
+      </ThemedText>
+      {createError && (
+        <ThemedText type="small" accessibilityRole="alert">
+          {createError}
+        </ThemedText>
+      )}
         <ThemedText type="small" themeColor="textSecondary">
           {d.accountability_sub}
         </ThemedText>

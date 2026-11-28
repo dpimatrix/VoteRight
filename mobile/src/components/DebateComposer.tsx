@@ -8,13 +8,13 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Colors, Spacing } from '@/constants/theme';
 import { canonicalArgumentPayload } from '@/lib/canonical';
-import { currentUserIdForSigning, ensureSigningKey, signPayload } from '@/lib/signing';
-import { errorCode, post, uploadMedia } from '@/services/api';
+import { postSigned } from '@/lib/signing';
+import { errorCode, uploadMedia } from '@/services/api';
 
 import { ThemedText } from './themed-text';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
-import { t, tf, type Dict } from '@/lib/i18n';
+import { serverMessage, t, tf, type Dict } from '@/lib/i18n';
 
 type Side = 'for' | 'against' | 'neutral_info';
 type Format = 'text' | 'audio' | 'video';
@@ -80,6 +80,7 @@ export function DebateComposer({ threadId, onPosted }: { threadId: string; onPos
   const [busy, setBusy] = useState(false);
   const [media, setMedia] = useState<PickedMedia | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [postError, setPostError] = useState<string | null>(null);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [recording, setRecording] = useState(false);
@@ -258,7 +259,7 @@ export function DebateComposer({ threadId, onPosted }: { threadId: string; onPos
         // side-swapping the global fetch to expo/fetch, which doesn't
         // support RN's file-part shape at all).
         await uploadMedia(
-          `/api/debates/${threadId}/argue`,
+          `/api/debates/${encodeURIComponent(String(threadId))}/argue`,
           media.uri,
           { side, format },
           { fieldName: 'media', mimeType: media.mimeType },
@@ -278,27 +279,15 @@ export function DebateComposer({ threadId, onPosted }: { threadId: string; onPos
       return;
     }
 
-    let signature: { signature: string; publicKeyFingerprint: string } | undefined;
+    setPostError(null);
     try {
-      await ensureSigningKey();
-      const userId = await currentUserIdForSigning();
-      signature = await signPayload(
-        canonicalArgumentPayload({ threadId, userId, side, body, citationUrl: cite || undefined }),
-      );
-    } catch (e) {
-      console.error('Signing failed, posting unsigned:', e);
-    }
-    try {
-      const res = await post<{ prompted?: boolean; claim?: string; signatureInvalid?: boolean }>(
-        `/api/debates/${threadId}/argue`,
-        {
-          side,
-          body,
-          citationUrl: cite || undefined,
-          claimResponse,
-          signature: signature?.signature,
-          publicKeyFingerprint: signature?.publicKeyFingerprint,
-        },
+      // postSigned repairs a rejected signature (re-register, retry, then
+      // unsigned) instead of reporting success for something the server
+      // threw away (audit 2026-11-28, mobile H2).
+      const res = await postSigned<{ prompted?: boolean; claim?: string }>(
+        `/api/debates/${encodeURIComponent(String(threadId))}/argue`,
+        (userId) => canonicalArgumentPayload({ threadId, userId, side, body, citationUrl: cite || undefined }),
+        { side, body, citationUrl: cite || undefined, claimResponse },
       );
       if (res.prompted && res.claim) {
         setClaim(res.claim);
@@ -318,6 +307,10 @@ export function DebateComposer({ threadId, onPosted }: { threadId: string; onPos
       const code = errorCode(e);
       if (code === 'pay') router.push('/verify-payment');
       else if (code === 'verify') router.push('/verify');
+      // Anything else used to show nothing at all, and the text the person
+      // had written looked as if it had vanished into a broken button. The
+      // text is KEPT (body is not cleared on failure) and the reason shown.
+      else setPostError(serverMessage(code, d));
     } finally {
       setBusy(false);
     }
@@ -381,8 +374,17 @@ export function DebateComposer({ threadId, onPosted }: { threadId: string; onPos
             placeholderTextColor={colors.textSecondary}
             multiline
             numberOfLines={4}
+            // The server stores at most 4,000 characters, and a signature is
+            // made over exactly what is stored -- a longer text used to be
+            // signed in full, cut on the server, and rejected (audit H2).
+            maxLength={4000}
             style={[styles.input, styles.textArea, { borderColor: colors.textSecondary, color: colors.text }]}
           />
+          {postError && (
+            <ThemedText type="small" accessibilityRole="alert">
+              {postError}
+            </ThemedText>
+          )}
           {(needCite || cite) && (
             <TextInput
               value={cite}

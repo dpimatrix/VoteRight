@@ -11,6 +11,112 @@ export type Lang = 'en' | 'es';
 
 const DICT = {
   en: {
+    // ---- proposal review (audit 2026-11-28) ----
+    proposal_pending_review: 'Waiting for review. Only you can see this proposal until it is approved.',
+    proposal_invalid: 'Give the proposal a title of at least 8 characters and a description of at least 20.',
+    // ---- misc (audit 2026-11-28) ----
+    verify_rate_limited: 'Too many attempts from this network. Please wait an hour and try again.',
+    // ---- notifications, priorities and campaign creation feedback (audit 2026-11-28) ----
+    notif_load_error: 'Couldn\'t load your notifications.',
+    retry_btn: 'Try again',
+    notif_email_invalid: 'That doesn\'t look like an email address.',
+    notif_email_unavailable: 'Email notifications aren\'t available right now.',
+    camp_err_citation_required: 'A campaign that names an official needs a source: add a full https:// link.',
+    camp_err_citation: 'The source must be a full https:// link.',
+    camp_err_description: 'The description must be 20 to 1,500 characters.',
+    camp_err_title: 'Give the reform a title of up to 200 characters.',
+    camp_err_scope: 'You can only start a campaign about your own officials and jurisdiction.',
+    camp_pending_review: 'Waiting for review. Only you can see this campaign until it is approved.',
+    camp_review_note: 'New campaigns are reviewed before they become public. A campaign that names an official needs a source link.',
+    camp_user_link: 'Link supplied by the organizer: {host}',
+    verify_err_address_limit: 'This address has already been used to verify the maximum number of people this year.',
+    pay_in_flight: 'We already received a payment from you and are confirming it. Please don\'t pay again — this screen will update when it is done.',
+    // ---- advisory disclosure + referendum outcomes (audit 2026-11-28) ----
+    advisory_tag: 'Advisory',
+    advisory_referendum: 'Advisory and unofficial. These polls have no legal effect and are never an official ballot.',
+    advisory_debate: 'Raise an issue, gather seconds, debate it in the open — advisory, never an official ballot.',
+    campaign_disclosure_lead: 'A citizen-organized campaign, not a legal petition. Support in the app is not a signature and has no legal effect.',
+    ref_not_open: 'This referendum is not open for voting right now.',
+    ref_vote_closed: 'Voting has closed. Your choice was not recorded.',
+    ref_vote_no_token: 'Request your ballot first, then choose.',
+    ref_vote_already: 'You have already voted in this referendum.',
+    // ---- candidate screen: labels, sources and notes the web already shows (audit 2026-11-28) ----
+    cand_src_vote: 'Recorded vote',
+    cand_src_questionnaire: 'Questionnaire',
+    cand_src_site: 'Campaign site',
+    cand_src_debate: 'Debate transcript',
+    cand_src_interview: 'Interview',
+    cand_vote_yea: 'Yea',
+    cand_vote_nay: 'Nay',
+    cand_vote_abstain: 'Abstained',
+    cand_vote_absent: 'Absent',
+    cand_vote_source: 'Official record ↗',
+    cand_ps_pending: 'Pledged',
+    cand_ps_in_progress: 'In progress',
+    cand_ps_kept: 'Kept',
+    cand_ps_broken: 'Broken',
+    cand_ps_compromised: 'Compromised',
+    cand_ps_stalled: 'Stalled',
+    cand_source_prefix: 'Source: {publisher}',
+    cand_hist_note: 'Status history is append-only — every change shows its date and its source; corrections add a new entry rather than erasing the old one.',
+    cand_flag_upheld: 'Upheld',
+    cand_flag_note: 'A finding is published only after evidence review and a right-of-reply window — a database rule makes publishing an open dispute impossible.',
+    cand_flag_history_h: 'Review history',
+    cand_stance_none_note: '“No response” means the campaign has not answered. We asked — and we record silence as silence, never as a stance.',
+    cand_spend_supporting: 'supporting',
+    cand_spend_opposing: 'opposing',
+    cand_acct_no_data: 'We haven\'t researched this specific office\'s accountability mechanisms yet — this isn\'t a claim that none exist, only that we don\'t have it documented here yet.',
+    cand_acct_none: 'No removal mechanism exists for this office before the next election. That is the honest answer — the levers below are what\'s real.',
+    cand_acct_sig_req: 'Signature requirement: {note}',
+    cand_mech_primary: 'Support a primary challenger',
+    cand_mech_council: 'Council removal vote (disability finding only)',
+    cand_mech_impeach: 'Impeachment',
+    cand_mech_criminal: 'Criminal referral (removal upon conviction)',
+    cand_mech_municipal_recall: 'Municipal recall',
+    cand_campaign_line: 'Citizen campaign · {mech} · {n} supporters',
+    // ---- Privacy & my data screen (audit 2026-11-28) ----
+    title_my_data: 'Privacy & my data',
+    mydata_row: 'Privacy & my data',
+    mydata_intro: 'VoteRight has no accounts. This app holds an anonymous identity with your verified jurisdiction, your priorities, what you posted, and (if you added them) an email and a payment record. Here you can ask for a copy, ask for deletion, or sign this phone out.',
+    mydata_requests_h: 'Your requests',
+    mydata_requests_none: 'You haven\'t made any requests.',
+    mydata_request_due: 'Received {received} · we answer by {due}',
+    mydata_request_resolved: 'Received {received} · closed {resolved}',
+    mydata_type_access: 'Copy of my data',
+    mydata_type_deletion: 'Delete my data',
+    mydata_type_correction: 'Correction',
+    mydata_type_appeal: 'Appeal',
+    mydata_status_received: 'Received',
+    mydata_status_in_progress: 'In progress',
+    mydata_status_completed: 'Completed',
+    mydata_status_denied: 'Denied',
+    mydata_actions_h: 'Make a request',
+    mydata_contact_ph: 'Email for our reply (optional)',
+    mydata_contact_note: 'Only used to answer this request. Leave it empty and check back here for the status.',
+    mydata_access_btn: 'Request a copy of my data',
+    mydata_access_sent: 'Request received. We answer within 45 days.',
+    mydata_delete_btn: 'Delete my data',
+    mydata_delete_pending: 'Deletion requested',
+    mydata_delete_note: 'Deletion removes your identity, residence, priorities, verification, email, sessions and private votes. Arguments and proposals you posted publicly stay, attributed to "Resident". It is carried out within 45 days and cannot be undone.',
+    mydata_deletion_sent: 'Deletion requested. We carry it out within 45 days; this app will then start fresh.',
+    mydata_delete_confirm_h: 'Delete your data?',
+    mydata_delete_confirm_body: 'This asks VoteRight to delete everything tied to this app\'s identity. It cannot be undone. Public posts stay, without your name.',
+    mydata_cancel: 'Cancel',
+    mydata_device_h: 'This phone',
+    mydata_signout_btn: 'Sign out of this phone',
+    mydata_signout_note: 'Ends this phone\'s session and removes its key. Nothing is deleted on VoteRight. Unless you saved a key backup first, you cannot get back into this identity.',
+    mydata_signout_confirm_h: 'Sign out of this phone?',
+    mydata_signout_confirm_body: 'This phone will forget your identity and its signing key. Save a key backup first (Settings → Identity backup) if you want to come back to it.',
+    // ---- server refusals, shown instead of failing silently (audit 2026-11-28) ----
+    srv_generic: 'That didn\'t go through. Please try again.',
+    srv_rate_limited: 'You\'ve reached the limit for this action. Please try again later.',
+    srv_closed: 'This is closed or no longer available.',
+    srv_not_eligible: 'Only residents of this jurisdiction can do this.',
+    srv_signature: 'We couldn\'t confirm this device\'s signing key. Please try again.',
+    srv_citation: 'The source must be a full https:// link.',
+    srv_invalid: 'Something in that submission wasn\'t valid. Check it and try again.',
+    srv_self_second: 'You can\'t second your own proposal.',
+    srv_offline: 'Couldn\'t reach VoteRight. Check your connection and try again.',
     // ---- nav (app-tabs.tsx) ----
     nav_ballot: 'Ballot',
     nav_prios: 'Priorities',
@@ -494,6 +600,112 @@ const DICT = {
     backup_nudge_dismiss: 'Not now',
   },
   es: {
+    // ---- proposal review (audit 2026-11-28) ----
+    proposal_pending_review: 'En espera de revisión. Solo tú puedes ver esta propuesta hasta que sea aprobada.',
+    proposal_invalid: 'Dale a la propuesta un título de al menos 8 caracteres y una descripción de al menos 20.',
+    // ---- misc (audit 2026-11-28) ----
+    verify_rate_limited: 'Demasiados intentos desde esta red. Espera una hora e inténtalo de nuevo.',
+    // ---- notifications, priorities and campaign creation feedback (audit 2026-11-28) ----
+    notif_load_error: 'No se pudieron cargar tus notificaciones.',
+    retry_btn: 'Intentar de nuevo',
+    notif_email_invalid: 'Eso no parece una dirección de correo.',
+    notif_email_unavailable: 'Las notificaciones por correo no están disponibles en este momento.',
+    camp_err_citation_required: 'Una campaña que nombra a un funcionario necesita una fuente: añade un enlace https:// completo.',
+    camp_err_citation: 'La fuente debe ser un enlace https:// completo.',
+    camp_err_description: 'La descripción debe tener entre 20 y 1,500 caracteres.',
+    camp_err_title: 'Dale a la reforma un título de hasta 200 caracteres.',
+    camp_err_scope: 'Solo puedes iniciar una campaña sobre tus propios funcionarios y tu jurisdicción.',
+    camp_pending_review: 'En espera de revisión. Solo tú puedes ver esta campaña hasta que sea aprobada.',
+    camp_review_note: 'Las campañas nuevas se revisan antes de hacerse públicas. Una campaña que nombra a un funcionario necesita un enlace a la fuente.',
+    camp_user_link: 'Enlace proporcionado por el organizador: {host}',
+    verify_err_address_limit: 'Esta dirección ya se usó para verificar al número máximo de personas este año.',
+    pay_in_flight: 'Ya recibimos un pago tuyo y lo estamos confirmando. No pagues de nuevo — esta pantalla se actualizará cuando termine.',
+    // ---- advisory disclosure + referendum outcomes (audit 2026-11-28) ----
+    advisory_tag: 'Consultivo',
+    advisory_referendum: 'Consultivos y no oficiales. Estas consultas no tienen efecto legal y nunca son una papeleta oficial.',
+    advisory_debate: 'Plantea un tema, reúne apoyos, debátelo en abierto — consultivo, nunca una boleta oficial.',
+    campaign_disclosure_lead: 'Campaña organizada por ciudadanos, no una petición legal. El apoyo en la aplicación no es una firma y no tiene efecto legal.',
+    ref_not_open: 'Este referendo no está abierto a votación en este momento.',
+    ref_vote_closed: 'La votación ya cerró. Tu elección no se registró.',
+    ref_vote_no_token: 'Primero solicita tu papeleta y luego elige.',
+    ref_vote_already: 'Ya votaste en este referendo.',
+    // ---- candidate screen: labels, sources and notes the web already shows (audit 2026-11-28) ----
+    cand_src_vote: 'Voto registrado',
+    cand_src_questionnaire: 'Cuestionario',
+    cand_src_site: 'Sitio de campaña',
+    cand_src_debate: 'Transcripción de debate',
+    cand_src_interview: 'Entrevista',
+    cand_vote_yea: 'A favor',
+    cand_vote_nay: 'En contra',
+    cand_vote_abstain: 'Abstención',
+    cand_vote_absent: 'Ausente',
+    cand_vote_source: 'Registro oficial ↗',
+    cand_ps_pending: 'Prometida',
+    cand_ps_in_progress: 'En curso',
+    cand_ps_kept: 'Cumplida',
+    cand_ps_broken: 'Incumplida',
+    cand_ps_compromised: 'Con concesiones',
+    cand_ps_stalled: 'Estancada',
+    cand_source_prefix: 'Fuente: {publisher}',
+    cand_hist_note: 'El historial es de solo escritura — cada cambio muestra su fecha y su fuente; las correcciones agregan una entrada nueva en lugar de borrar la anterior.',
+    cand_flag_upheld: 'Confirmado',
+    cand_flag_note: 'Un hallazgo se publica solo tras revisión de evidencia y una ventana de derecho de réplica — una regla de la base de datos hace imposible publicar una disputa abierta.',
+    cand_flag_history_h: 'Historial de revisión',
+    cand_stance_none_note: '«Sin respuesta» significa que la campaña no ha contestado. Preguntamos — y registramos el silencio como silencio, nunca como una postura.',
+    cand_spend_supporting: 'a favor',
+    cand_spend_opposing: 'en contra',
+    cand_acct_no_data: 'Todavía no hemos investigado los mecanismos de rendición de cuentas de este cargo específico — esto no es una afirmación de que no existan, solo que aún no lo tenemos documentado aquí.',
+    cand_acct_none: 'No existe ningún mecanismo de destitución para este cargo antes de la próxima elección. Esa es la respuesta honesta — las palancas de abajo son lo real.',
+    cand_acct_sig_req: 'Requisito de firmas: {note}',
+    cand_mech_primary: 'Apoyar a un retador en la primaria',
+    cand_mech_council: 'Voto de destitución del Concejo (solo por incapacidad)',
+    cand_mech_impeach: 'Juicio político',
+    cand_mech_criminal: 'Remisión penal (destitución tras condena)',
+    cand_mech_municipal_recall: 'Revocatoria municipal',
+    cand_campaign_line: 'Campaña ciudadana · {mech} · {n} apoyos',
+    // ---- Privacy & my data screen (audit 2026-11-28) ----
+    title_my_data: 'Privacidad y mis datos',
+    mydata_row: 'Privacidad y mis datos',
+    mydata_intro: 'VoteRight no tiene cuentas. Esta aplicación guarda una identidad anónima con tu jurisdicción verificada, tus prioridades, lo que publicaste y (si los añadiste) un correo y un registro de pago. Aquí puedes pedir una copia, pedir la eliminación o cerrar la sesión de este teléfono.',
+    mydata_requests_h: 'Tus solicitudes',
+    mydata_requests_none: 'No has hecho ninguna solicitud.',
+    mydata_request_due: 'Recibida el {received} · respondemos antes del {due}',
+    mydata_request_resolved: 'Recibida el {received} · cerrada el {resolved}',
+    mydata_type_access: 'Copia de mis datos',
+    mydata_type_deletion: 'Eliminar mis datos',
+    mydata_type_correction: 'Corrección',
+    mydata_type_appeal: 'Apelación',
+    mydata_status_received: 'Recibida',
+    mydata_status_in_progress: 'En curso',
+    mydata_status_completed: 'Completada',
+    mydata_status_denied: 'Denegada',
+    mydata_actions_h: 'Hacer una solicitud',
+    mydata_contact_ph: 'Correo para nuestra respuesta (opcional)',
+    mydata_contact_note: 'Solo se usa para responder esta solicitud. Déjalo vacío y vuelve aquí para ver el estado.',
+    mydata_access_btn: 'Pedir una copia de mis datos',
+    mydata_access_sent: 'Solicitud recibida. Respondemos en un máximo de 45 días.',
+    mydata_delete_btn: 'Eliminar mis datos',
+    mydata_delete_pending: 'Eliminación solicitada',
+    mydata_delete_note: 'La eliminación borra tu identidad, residencia, prioridades, verificación, correo, sesiones y votos privados. Los argumentos y propuestas que publicaste siguen visibles, atribuidos a "Resident". Se realiza en un máximo de 45 días y no se puede deshacer.',
+    mydata_deletion_sent: 'Eliminación solicitada. La realizamos en un máximo de 45 días; después la aplicación empezará de cero.',
+    mydata_delete_confirm_h: '¿Eliminar tus datos?',
+    mydata_delete_confirm_body: 'Esto pide a VoteRight eliminar todo lo ligado a la identidad de esta aplicación. No se puede deshacer. Las publicaciones públicas permanecen, sin tu nombre.',
+    mydata_cancel: 'Cancelar',
+    mydata_device_h: 'Este teléfono',
+    mydata_signout_btn: 'Cerrar sesión en este teléfono',
+    mydata_signout_note: 'Termina la sesión de este teléfono y borra su clave. No se elimina nada en VoteRight. Si no guardaste antes una copia de tu clave, no podrás volver a esta identidad.',
+    mydata_signout_confirm_h: '¿Cerrar sesión en este teléfono?',
+    mydata_signout_confirm_body: 'Este teléfono olvidará tu identidad y su clave de firma. Guarda antes una copia de la clave (Ajustes → Copia de identidad) si quieres volver a ella.',
+    // ---- server refusals, shown instead of failing silently (audit 2026-11-28) ----
+    srv_generic: 'Eso no se pudo completar. Inténtalo de nuevo.',
+    srv_rate_limited: 'Alcanzaste el límite para esta acción. Inténtalo más tarde.',
+    srv_closed: 'Esto está cerrado o ya no está disponible.',
+    srv_not_eligible: 'Solo los residentes de esta jurisdicción pueden hacer esto.',
+    srv_signature: 'No pudimos confirmar la clave de firma de este dispositivo. Inténtalo de nuevo.',
+    srv_citation: 'La fuente debe ser un enlace https:// completo.',
+    srv_invalid: 'Algo en ese envío no era válido. Revísalo e inténtalo de nuevo.',
+    srv_self_second: 'No puedes apoyar tu propia propuesta.',
+    srv_offline: 'No se pudo conectar con VoteRight. Revisa tu conexión e inténtalo de nuevo.',
     // ---- nav (app-tabs.tsx) ----
     nav_ballot: 'Boleta',
     nav_prios: 'Prioridades',
@@ -917,4 +1129,34 @@ export function t(lang: Lang): Dict {
  *  static dictionary value. Same idea as sprintf, deliberately minimal. */
 export function tf(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
+}
+
+/** Turns a server refusal code (services/api.ts errorCode()) into a sentence
+ *  the person can act on. Added with the 2026-11-28 audit: most screens used
+ *  to swallow every refusal, so a tapped button simply did nothing. A null
+ *  code means the request never got an answer (offline, timeout). */
+export function serverMessage(code: string | null, d: Dict): string {
+  switch (code) {
+    case null:
+      return d.srv_offline;
+    case 'rate_limited':
+      return d.srv_rate_limited;
+    case 'closed':
+    case 'thread_closed':
+    case 'not_open':
+    case 'not_found':
+      return d.srv_closed;
+    case 'not_eligible':
+      return d.srv_not_eligible;
+    case 'signature_invalid':
+      return d.srv_signature;
+    case 'citation':
+      return d.srv_citation;
+    case 'invalid':
+      return d.srv_invalid;
+    case 'self_second':
+      return d.srv_self_second;
+    default:
+      return d.srv_generic;
+  }
 }

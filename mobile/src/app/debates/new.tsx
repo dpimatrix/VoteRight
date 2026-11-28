@@ -76,6 +76,8 @@ export default function NewProposalScreen() {
       const code = errorCode(e);
       if (code === 'pay') router.replace('/verify-payment');
       else if (code === 'verify') router.replace('/verify');
+      else if (code === 'invalid') setError(d.proposal_invalid);
+      else if (code === 'rate_limited') setError(d.srv_rate_limited);
       else setError(d.proposal_save_error);
     } finally {
       setBusy(false);

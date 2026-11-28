@@ -1,7 +1,6 @@
 import { CardField, confirmPayment, handleURLCallback, initStripe, StripeProvider } from '@stripe/stripe-react-native';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -78,6 +77,9 @@ interface PublicConfig {
 const DONATION_TIERS_DOLLARS = [20, 50, 100, 500, 1000] as const;
 
 interface StartResult {
+  // Set when a payment from this identity is already being confirmed -- the
+  // server then sends no client secret, on purpose (audit 2026-11-28, M2).
+  inFlight?: boolean;
   recordId: string;
   feeCents: number;
   clientSecret?: string;
@@ -159,6 +161,13 @@ export default function VerifyPaymentScreen() {
     setError(null);
     try {
       const res = await post<StartResult>('/api/payment-verification/start', {});
+      // A slow confirmation used to bring the person back to an ordinary pay
+      // form, with nothing saying a payment was pending -- and a second
+      // charge one tap away. The server now reports it; never show the form.
+      if (res.inFlight) {
+        setError(d.pay_in_flight);
+        return;
+      }
       if (!res.clientSecret || !res.publishableKey) {
         setError(d.pay_error);
         return;
@@ -261,7 +270,12 @@ export default function VerifyPaymentScreen() {
     setDonateError(null);
     try {
       const res = await post<{ url: string }>('/api/donate/checkout', { amountDollars, lang });
-      await openBrowserAsync(res.url, { presentationStyle: WebBrowserPresentationStyle.AUTOMATIC });
+      // Opened in the phone's own browser, not an in-app browser sheet (audit
+      // 2026-11-28, mobile H6). App Store guideline 3.2.1(vi)/3.2.2(iv) only
+      // allows collecting donations outside In-App Purchase from an approved
+      // nonprofit, or by sending the person to the default browser; an
+      // in-app sheet counts as collecting inside the app.
+      await Linking.openURL(res.url);
       setDonateAmount('');
     } catch (e) {
       console.error('Donation checkout failed:', e);

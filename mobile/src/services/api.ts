@@ -5,12 +5,94 @@ import { API_URL } from "../constants/Config";
 const SESSION_KEY = "voteright_session_id";
 const SESSION_HEADER = "X-VoteRight-Session";
 
+/* Where the session id lives (audit 2026-11-28, mobile H1).
+
+   The session id is this install's ONLY credential -- whoever holds it can
+   act as the user. It used to sit in plain AsyncStorage: unencrypted, and
+   included in device backups and device-to-device transfers. It now lives in
+   expo-secure-store (iOS Keychain / Android Keystore), the same place the
+   signing key already was. AsyncStorage remains only as (a) the one-time
+   source for migrating an existing install, and (b) the fallback where
+   SecureStore does not exist (the web build, or an old binary without the
+   native module -- same lazy-import caution as lib/signing.ts).
+
+   Side effect worth knowing: on iPhone the Keychain survives an uninstall,
+   so a reinstall now comes back as the SAME identity instead of a new one
+   that still held the old identity's signing key (the cause of every signed
+   action being rejected after a reinstall -- audit H2). */
+async function secureStore(): Promise<typeof import("expo-secure-store") | null> {
+  try {
+    const mod = await import("expo-secure-store");
+    return (await mod.isAvailableAsync()) ? mod : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadStoredSession(): Promise<string | null> {
+  const S = await secureStore();
+  if (S) {
+    try {
+      const v = await S.getItemAsync(SESSION_KEY);
+      if (v) return v;
+    } catch {
+      // fall through to the legacy location
+    }
+  }
+  const legacy = await AsyncStorage.getItem(SESSION_KEY).catch(() => null);
+  if (legacy && S) {
+    // One-time migration: copy across, then remove the plain copy.
+    try {
+      await S.setItemAsync(SESSION_KEY, legacy);
+      await AsyncStorage.removeItem(SESSION_KEY);
+    } catch {
+      // keep the legacy copy; try again next launch
+    }
+  }
+  return legacy;
+}
+
+async function storeSession(sid: string | null): Promise<void> {
+  const S = await secureStore();
+  try {
+    if (S) {
+      if (sid) await S.setItemAsync(SESSION_KEY, sid);
+      else await S.deleteItemAsync(SESSION_KEY);
+      await AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+      return;
+    }
+  } catch {
+    // fall through
+  }
+  if (sid) await AsyncStorage.setItem(SESSION_KEY, sid).catch(() => {});
+  else await AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+}
+
 let currentSessionId: string | null = null;
 
 const persistSessionId = (sid: string) => {
   currentSessionId = sid;
-  AsyncStorage.setItem(SESSION_KEY, sid).catch(() => {});
+  void storeSession(sid);
 };
+
+/** Listeners told when this install's identity changed underneath it (the
+    server replaced a revoked or expired session, or the user reset it).
+    lib/signing.ts uses this to drop a signing key that belongs to the
+    identity that is gone. */
+type IdentityListener = () => void | Promise<void>;
+const identityListeners: IdentityListener[] = [];
+export const onIdentityReplaced = (cb: IdentityListener) => {
+  identityListeners.push(cb);
+};
+async function announceIdentityReplaced() {
+  for (const cb of identityListeners) {
+    try {
+      await cb();
+    } catch {
+      // a listener failing must never block sign-out
+    }
+  }
+}
 
 /** Identity recovery (2026-08-24) -- overwrites the current session id with
  *  a recovered one, e.g. after signing.ts's importEncryptedBackup() finds
@@ -27,7 +109,7 @@ export const sessionReady: Promise<void> = new Promise((resolve) => {
   sessionReadyResolve = resolve;
 });
 
-AsyncStorage.getItem(SESSION_KEY)
+loadStoredSession()
   .then((sid) => {
     if (sid) currentSessionId = sid;
   })
@@ -67,15 +149,73 @@ const getHeaders = (): Record<string, string> => {
 /** Mints an anonymous identity on first launch, or re-confirms an existing one.
  *  Mirrors VoteRight's web anon-voter cookie (see app/src/lib/anon.ts) — this is
  *  the native equivalent, since a native fetch client has no cookie jar. */
-export const ensureSession = async (): Promise<string> => {
-  await sessionReady;
-  const res = await fetch(`${API_URL}/api/mobile/session`, {
-    method: "POST",
-    headers: getHeaders(),
+/* Audit 2026-11-28 (mobile M6): this had no status check (an HTML error page
+   or a 5xx stored "undefined" as the session), no timeout (every screen's
+   first load could hang on it), and no de-duplication (on a fresh install
+   the push registration and each screen called it in parallel and minted
+   several identities, the last one winning). One request in flight at a
+   time now; everyone awaits the same promise. */
+let ensureInFlight: Promise<string> | null = null;
+export const ensureSession = (): Promise<string> => {
+  if (ensureInFlight) return ensureInFlight;
+  ensureInFlight = (async () => {
+    await sessionReady;
+    const hadSession = currentSessionId;
+    const res = await raceTimeout(
+      fetch(`${API_URL}/api/mobile/session`, { method: "POST", headers: getHeaders(), credentials: "omit" }),
+      15000,
+      "POST /api/mobile/session",
+    );
+    if (!res.ok) throw new ApiError("POST", "/api/mobile/session", res.status, await parseBodyBestEffort(res));
+    const data = (await res.json()) as { sessionId?: unknown };
+    if (typeof data.sessionId !== "string" || !data.sessionId) throw new Error("session bootstrap returned no session id");
+    persistSessionId(data.sessionId);
+    // The server answered with a DIFFERENT id: ours was revoked, expired or
+    // deleted. Whatever belonged to the old identity on this device goes.
+    if (hadSession && hadSession !== data.sessionId) await announceIdentityReplaced();
+    return data.sessionId;
+  })().finally(() => {
+    ensureInFlight = null;
   });
-  const data = await res.json();
-  persistSessionId(data.sessionId);
-  return data.sessionId;
+  return ensureInFlight;
+};
+
+/** Called once at app start: confirms the stored session with the server, so
+    an identity that was deleted or signed out elsewhere is noticed now rather
+    than through a string of unexplained refusals. Never throws. */
+export const revalidateSession = async (): Promise<void> => {
+  try {
+    await sessionReady;
+    if (currentSessionId) await ensureSession();
+  } catch {
+    // offline at launch is normal; the next request will try again
+  }
+};
+
+/** "Sign out of this device" (audit H1): tells the server to stop accepting
+    this session (everywhere = every device of this identity), then forgets
+    it locally. The next request mints a fresh anonymous identity. */
+export const resetIdentity = async (everywhere = false): Promise<void> => {
+  await sessionReady;
+  if (currentSessionId) {
+    try {
+      await raceTimeout(
+        fetch(`${API_URL}/api/mobile/session${everywhere ? "?everywhere=1" : ""}`, {
+          method: "DELETE",
+          headers: getHeaders(),
+          credentials: "omit",
+        }),
+        15000,
+        "DELETE /api/mobile/session",
+      );
+    } catch {
+      // Could not reach the server: still clear this device. The old session
+      // then only expires by idleness -- the caller tells the user.
+    }
+  }
+  currentSessionId = null;
+  await storeSession(null);
+  await announceIdentityReplaced();
 };
 
 const withTimeout = (ms: number) => {
@@ -157,12 +297,27 @@ async function parseBodyBestEffort(res: Response): Promise<unknown> {
   }
 }
 
-export const get = async <T = unknown>(path: string): Promise<T> => {
+/* Audit 2026-11-28 (mobile M1). Two changes shared by get() and post():
+   - credentials: "omit". The comment above said a native client "has no
+     cookie jar". It does (expo/fetch defaults to credentials: "include" and
+     keeps cookies). A request sent before the session existed came back
+     with a Set-Cookie for a DIFFERENT identity, the server then preferred
+     that cookie over our header, and one person was split across two
+     identities. The app never sends or stores cookies now (and the server
+     prefers the header).
+   - a missing session is bootstrapped here, once, instead of relying on
+     every screen to remember `if (!(await hasSession())) await ensureSession()`. */
+async function readySession(): Promise<void> {
   await sessionReady;
+  if (!currentSessionId) await ensureSession();
+}
+
+export const get = async <T = unknown>(path: string): Promise<T> => {
+  await readySession();
   const { signal, clear } = withTimeout(15000);
   const request = (async () => {
     try {
-      const res = await fetch(`${API_URL}${path}`, { method: "GET", headers: getHeaders(), signal });
+      const res = await fetch(`${API_URL}${path}`, { method: "GET", headers: getHeaders(), signal, credentials: "omit" });
       if (!res.ok) throw new ApiError("GET", path, res.status, await parseBodyBestEffort(res));
       return (await res.json()) as T;
     } finally {
@@ -173,7 +328,7 @@ export const get = async <T = unknown>(path: string): Promise<T> => {
 };
 
 export const post = async <T = unknown>(path: string, body?: unknown): Promise<T> => {
-  await sessionReady;
+  await readySession();
   const { signal, clear } = withTimeout(15000);
   const request = (async () => {
     try {
@@ -182,6 +337,7 @@ export const post = async <T = unknown>(path: string, body?: unknown): Promise<T
         headers: { ...getHeaders(), "Content-Type": "application/json" },
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal,
+        credentials: "omit",
       });
       if (!res.ok) throw new ApiError("POST", path, res.status, await parseBodyBestEffort(res));
       return (await res.json()) as T;
@@ -220,7 +376,7 @@ export const uploadMedia = async <T = unknown>(
   fields: Record<string, string>,
   opts: { fieldName: string; mimeType: string },
 ): Promise<T> => {
-  await sessionReady;
+  await readySession();
   const file = new File(fileUri);
   const result = await file.upload(`${API_URL}${path}`, {
     uploadType: UploadType.MULTIPART,

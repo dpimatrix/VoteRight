@@ -140,7 +140,7 @@ export default function MatchesScreen() {
     setError(null);
     setExpanded(null);
     setSelected([]);
-    get<MatchesResponse>(`/api/matches?race=${id}`)
+    get<MatchesResponse>(`/api/matches?race=${encodeURIComponent(String(id))}`)
       .then((res) => {
         if (loadGeneration.current === gen) setMatches(res);
       })

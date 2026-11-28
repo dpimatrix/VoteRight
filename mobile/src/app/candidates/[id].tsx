@@ -1,9 +1,10 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ExternalLink } from '@/components/external-link';
 import { PolAvatar } from '@/components/pol-avatar';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
@@ -131,6 +132,7 @@ interface CandidateResponse {
 
 export default function CandidateScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const { lang } = useLanguagePreference();
@@ -147,8 +149,50 @@ export default function CandidateScreen() {
     decline: d.stance_declined,
     no_response: d.stance_no_response,
   };
+  /* Audit 2026-11-28 (mobile H4, M9). This screen showed the raw database
+     enum for every label and dropped the sources and notes that make the page
+     defensible: an integrity finding appeared as a bare sentence with no
+     "Upheld" status, no review history and no statement of the process; a
+     promise marked broken showed no source for that change; "No response"
+     had no explanation; an accountability mechanism did not say whether it
+     is binding. ARCHITECTURE 2.3 and 2.1 require all of these, and the web
+     page already shows them. The API already returned every field. */
+  const SRC_LABEL: Record<string, string> = {
+    voting_record_inferred: d.cand_src_vote,
+    questionnaire: d.cand_src_questionnaire,
+    campaign_site: d.cand_src_site,
+    debate_transcript: d.cand_src_debate,
+    interview: d.cand_src_interview,
+  };
+  const VOTE_LABEL: Record<string, string> = {
+    yea: d.cand_vote_yea,
+    nay: d.cand_vote_nay,
+    abstain: d.cand_vote_abstain,
+    absent: d.cand_vote_absent,
+  };
+  const PROMISE_STATUS: Record<string, string> = {
+    pending: d.cand_ps_pending,
+    in_progress: d.cand_ps_in_progress,
+    kept: d.cand_ps_kept,
+    broken: d.cand_ps_broken,
+    compromised: d.cand_ps_compromised,
+    stalled: d.cand_ps_stalled,
+  };
+  const MECH_LABEL: Record<string, string> = {
+    charter_amendment_petition: d.mech_charter,
+    recall_petition: d.mech_recall,
+    municipal_recall: d.cand_mech_municipal_recall,
+    next_election_defeat: d.mech_defeat,
+    primary_challenge_support: d.cand_mech_primary,
+    supermajority_council_removal: d.cand_mech_council,
+    impeachment: d.cand_mech_impeach,
+    criminal_referral: d.cand_mech_criminal,
+    no_removal_mechanism_exists: d.mech_none,
+  };
   const [data, setData] = useState<CandidateResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Whether the load failed; the message itself is chosen at render time, so
+  // the effect below does not depend on the language dictionary.
+  const [error, setError] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -156,17 +200,17 @@ export default function CandidateScreen() {
       (async () => {
         try {
           if (!(await hasSession())) await ensureSession();
-          const res = await get<CandidateResponse>(`/api/candidates/${id}`);
+          const res = await get<CandidateResponse>(`/api/candidates/${encodeURIComponent(String(id))}`);
           if (!cancelled) setData(res);
         } catch (e) {
           console.error('Candidate load failed:', e);
-          if (!cancelled) setError(d.candidate_load_error);
+          if (!cancelled) setError(true);
         }
       })();
       return () => {
         cancelled = true;
       };
-    }, [id, d.candidate_load_error]),
+    }, [id]),
   );
 
   if (!data && !error) {
@@ -181,7 +225,7 @@ export default function CandidateScreen() {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
         <ThemedText type="small" style={styles.centerPad}>
-          {error}
+          {d.candidate_load_error}
         </ThemedText>
       </SafeAreaView>
     );
@@ -235,7 +279,7 @@ export default function CandidateScreen() {
                   <View key={i} style={styles.evidenceRow}>
                     <ThemedText type="small">{e.statement}</ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
-                      {e.sourceType} · {e.title ?? e.publisher} · {e.date}
+                      {SRC_LABEL[e.sourceType] ?? e.sourceType} · {e.title ?? e.publisher} · {e.date}
                       {e.archived ? d.archived_suffix : ''}
                     </ThemedText>
                   </View>
@@ -268,12 +312,21 @@ export default function CandidateScreen() {
                       { borderColor: v.vote === 'yea' ? colors.evidence : colors.textSecondary },
                     ]}
                   >
-                    <ThemedText type="small">{v.vote}</ThemedText>
+                    <ThemedText type="small">{VOTE_LABEL[v.vote] ?? v.vote}</ThemedText>
                   </View>
                 </View>
-                <ThemedText type="small" themeColor="textSecondary">
-                  {v.date}
-                </ThemedText>
+                <View style={styles.rowBetween}>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {v.date}
+                  </ThemedText>
+                  {/^https:\/\//.test(v.source_url) && (
+                    <ExternalLink href={v.source_url as Href & string}>
+                      <ThemedText type="small" style={{ color: colors.evidence }}>
+                        {d.cand_vote_source}
+                      </ThemedText>
+                    </ExternalLink>
+                  )}
+                </View>
               </View>
             ))
           )}
@@ -298,16 +351,29 @@ export default function CandidateScreen() {
                     {p.statement}
                   </ThemedText>
                   <View style={[styles.chip, { borderColor: colors.textSecondary }]}>
-                    <ThemedText type="small">{p.current_status}</ThemedText>
+                    <ThemedText type="small">{PROMISE_STATUS[p.current_status] ?? p.current_status}</ThemedText>
                   </View>
                 </View>
                 {p.events.map((e, i) => (
-                  <ThemedText key={i} type="small" themeColor="textSecondary">
-                    {e.date} · {e.status} · {e.note}
-                  </ThemedText>
+                  <View key={i}>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {e.date} · {PROMISE_STATUS[e.status] ?? e.status} · {e.note}
+                    </ThemedText>
+                    {e.publisher && (
+                      <ThemedText type="small" style={{ color: colors.evidence }}>
+                        {tf(d.cand_source_prefix, { publisher: e.publisher })}
+                        {e.archived ? d.archived_suffix : ''}
+                      </ThemedText>
+                    )}
+                  </View>
                 ))}
               </View>
             ))
+          )}
+          {data.promises.length > 0 && (
+            <ThemedText type="small" themeColor="textSecondary">
+              {d.cand_hist_note}
+            </ThemedText>
           )}
         </View>
 
@@ -320,15 +386,36 @@ export default function CandidateScreen() {
           ) : (
             data.flags.map((f) => (
               <View key={f.id} style={styles.evidenceRow}>
-                <ThemedText type="small">{f.description}</ThemedText>
+                <View style={styles.rowBetween}>
+                  <ThemedText type="small" style={styles.flexOne}>
+                    {f.description}
+                  </ThemedText>
+                  <View style={[styles.chip, { borderColor: colors.textSecondary }]}>
+                    <ThemedText type="small">{d.cand_flag_upheld}</ThemedText>
+                  </View>
+                </View>
                 {f.citations.map((c, i) => (
-                  <ThemedText key={i} type="small" themeColor="textSecondary">
+                  <ThemedText key={i} type="small" style={{ color: colors.evidence }}>
                     {c.publisher} · {c.title}
+                    {c.date ? ` · ${c.date}` : ''}
+                  </ThemedText>
+                ))}
+                {f.events.length > 0 && (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {d.cand_flag_history_h}
+                  </ThemedText>
+                )}
+                {f.events.map((e, i) => (
+                  <ThemedText key={i} type="small" themeColor="textSecondary">
+                    {e.date} · {e.note}
                   </ThemedText>
                 ))}
               </View>
             ))
           )}
+          <ThemedText type="small" themeColor="textSecondary">
+            {d.cand_flag_note}
+          </ThemedText>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.backgroundElement }]}>
@@ -353,6 +440,12 @@ export default function CandidateScreen() {
                   {tf(d.margin_suffix, { n: c.margin_pct })}
                 </ThemedText>
                 {c.statement && <ThemedText type="small">“{c.statement}”</ThemedText>}
+                {c.publisher && (
+                  <ThemedText type="small" style={{ color: colors.evidence }}>
+                    {tf(d.cand_source_prefix, { publisher: c.publisher })}
+                    {c.cit_title ? ` · ${c.cit_title}` : ''}
+                  </ThemedText>
+                )}
                 {c.became_promise && (
                   <ThemedText type="small" themeColor="textSecondary">
                     {d.became_promise_note}
@@ -360,6 +453,11 @@ export default function CandidateScreen() {
                 )}
               </View>
             ))
+          )}
+          {data.commitments.length > 0 && (
+            <ThemedText type="small" themeColor="textSecondary">
+              {d.cand_stance_none_note}
+            </ThemedText>
           )}
         </View>
 
@@ -372,8 +470,9 @@ export default function CandidateScreen() {
           ) : (
             profile.expenditures.map((e, i) => (
               <ThemedText key={i} type="small" themeColor="textSecondary">
-                {e.committee} — ${Number(e.amount_usd).toLocaleString()} {e.direction}
-                {e.purpose ? ` · ${e.purpose}` : ''} · {e.publisher}
+                {e.committee} — ${Number(e.amount_usd).toLocaleString()}{' '}
+                {e.direction === 'supporting' ? d.cand_spend_supporting : e.direction === 'opposing' ? d.cand_spend_opposing : e.direction}
+                {e.purpose ? ` · ${e.purpose}` : ''} · {e.publisher} · {String(e.expenditure_date).slice(0, 10)}
               </ThemedText>
             ))
           )}
@@ -386,18 +485,55 @@ export default function CandidateScreen() {
               {d.not_officeholder}
             </ThemedText>
           )}
+          {/* "We have not researched this office" is a different statement from
+              "no removal mechanism exists" -- an empty card used to read as the
+              second (2.1: say truthfully what exists, per office). */}
+          {data.holdsOffice && data.pathways.length === 0 && (
+            <ThemedText type="small" themeColor="textSecondary">
+              {d.cand_acct_no_data}
+            </ThemedText>
+          )}
+          {data.holdsOffice &&
+            data.pathways.length > 0 &&
+            !data.pathways.some(
+              (p) => p.is_binding && p.mechanism_type !== 'charter_amendment_petition' && p.mechanism_type !== 'next_election_defeat',
+            ) && (
+              <ThemedText type="small" themeColor="textSecondary">
+                {d.cand_acct_none}
+              </ThemedText>
+            )}
           {data.pathways.map((p) => (
             <View key={p.id} style={styles.evidenceRow}>
-              <ThemedText type="small">{p.mechanism_type}</ThemedText>
+              <View style={styles.rowBetween}>
+                <ThemedText type="small" style={styles.flexOne}>
+                  {MECH_LABEL[p.mechanism_type] ?? p.mechanism_type}
+                </ThemedText>
+                <View style={[styles.chip, { borderColor: p.is_binding ? colors.evidence : colors.textSecondary }]}>
+                  <ThemedText type="small">{p.is_binding ? d.binding_chip : d.organizing_chip}</ThemedText>
+                </View>
+              </View>
               <ThemedText type="small" themeColor="textSecondary">
                 {p.description}
               </ThemedText>
+              <ThemedText type="small" style={{ color: colors.evidence }}>
+                {p.legal_citation}
+              </ThemedText>
+              {p.signature_requirement_note && (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {tf(d.cand_acct_sig_req, { note: p.signature_requirement_note })}
+                </ThemedText>
+              )}
             </View>
           ))}
+          {/* A resident's campaign is listed by its mechanism and support, and
+              opens the reviewed campaign page -- the author's own sentence about
+              this person is never printed on the profile (audit C1). */}
           {data.campaigns.map((c) => (
-            <ThemedText key={c.id} type="small" themeColor="textSecondary">
-              {c.description} · {tf(d.supporters_word, { n: c.support_count })}
-            </ThemedText>
+            <Pressable key={c.id} onPress={() => router.push({ pathname: '/accountability/[id]', params: { id: c.id } })}>
+              <ThemedText type="linkPrimary">
+                {tf(d.cand_campaign_line, { mech: MECH_LABEL[c.mechanism_type] ?? c.mechanism_type, n: c.support_count })}
+              </ThemedText>
+            </Pressable>
           ))}
         </View>
 

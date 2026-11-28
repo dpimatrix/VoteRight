@@ -6,17 +6,18 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AdvisoryDisclosure } from '@/components/AdvisoryDisclosure';
 import { DebateComposer } from '@/components/DebateComposer';
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen';
 import { ThemedText } from '@/components/themed-text';
 import { API_URL } from '@/constants/Config';
 import { Colors, Spacing, type ThemeColor } from '@/constants/theme';
 import { canonicalSecondPayload } from '@/lib/canonical';
-import { currentUserIdForSigning, ensureSigningKey, signPayload } from '@/lib/signing';
+import { postSigned } from '@/lib/signing';
 import { ensureSession, errorCode, get, hasSession, post } from '@/services/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
-import { t, tf, type Dict } from '@/lib/i18n';
+import { serverMessage, t, tf, type Dict } from '@/lib/i18n';
 
 // arguments.video_url/audio_url are stored root-relative (mirrors
 // politicians.photo_url -- see pol-avatar.tsx's own resolvePhotoUrl for the
@@ -63,6 +64,8 @@ interface DebateDetail {
   id: string;
   title: string;
   body: string;
+  // 'pending' = waiting for a moderator, visible to its author only (audit M4).
+  moderation_status?: string;
   status: string;
   second_threshold: number;
   topic: string;
@@ -103,7 +106,7 @@ export default function DebateScreen() {
     try {
       if (!(await hasSession())) await ensureSession();
       const [dd, who] = await Promise.all([
-        get<DebateDetail>(`/api/debates/${id}`),
+        get<DebateDetail>(`/api/debates/${encodeURIComponent(String(id))}`),
         get<{ tier: string }>('/api/whoami'),
       ]);
       setDetail(dd);
@@ -149,25 +152,19 @@ export default function DebateScreen() {
     setBusy(true);
     setActionError(null);
     try {
-      let signature: { signature: string; publicKeyFingerprint: string } | undefined;
-      try {
-        await ensureSigningKey();
-        const userId = await currentUserIdForSigning();
-        signature = await signPayload(canonicalSecondPayload({ userId, proposalId: detail.id }));
-      } catch (e) {
-        console.error('Signing failed, seconding unsigned:', e);
-      }
-      await post(`/api/debates/${detail.id}/second`, {
-        signature: signature?.signature,
-        publicKeyFingerprint: signature?.publicKeyFingerprint,
-      });
+      const proposalId = detail.id;
+      await postSigned(`/api/debates/${encodeURIComponent(String(proposalId))}/second`, (userId) => canonicalSecondPayload({ userId, proposalId }));
       await load();
     } catch (e) {
       console.error('Second failed:', e);
       // Defense in depth: the button itself is only shown when paymentVerified
       // is already true, but tier can lapse between load() and this tap (e.g.
       // a refund) -- route to the right screen instead of failing silently.
-      routeToVerification(errorCode(e));
+      const code = errorCode(e);
+      if (code === 'pay' || code === 'verify') routeToVerification(code);
+      // Audit 2026-11-28 (mobile H2/M3): every other refusal used to be
+      // silent -- the button simply did nothing.
+      else setActionError(serverMessage(code, d));
     } finally {
       setBusy(false);
     }
@@ -182,7 +179,7 @@ export default function DebateScreen() {
     setBusy(true);
     setActionError(null);
     try {
-      await post(`/api/debates/${detail.thread_id}/ctq`, {});
+      await post(`/api/debates/${encodeURIComponent(String(detail.thread_id))}/ctq`, {});
       await load();
     } catch (e) {
       console.error('Call-the-question vote failed:', e);
@@ -202,7 +199,7 @@ export default function DebateScreen() {
     setBusy(true);
     setActionError(null);
     try {
-      await post(`/api/debates/${detail.thread_id}/report`, { reason: reportReason.trim() });
+      await post(`/api/debates/${encodeURIComponent(String(detail.thread_id))}/report`, { reason: reportReason.trim() });
       setReportReason('');
       setReportOpen(false);
       await load();
@@ -217,7 +214,7 @@ export default function DebateScreen() {
   async function agree(argumentId: string, response: 'agree' | 'disagree' | 'pass') {
     setActionError(null);
     try {
-      await post(`/api/arguments/${argumentId}/agree`, { response });
+      await post(`/api/arguments/${encodeURIComponent(String(argumentId))}/agree`, { response });
       await load();
     } catch (e) {
       console.error('Agreement vote failed:', e);
@@ -254,9 +251,20 @@ export default function DebateScreen() {
         </ThemedText>
         <ThemedText type="small">{detail.body}</ThemedText>
 
-        {actionError && <ThemedText type="small">{actionError}</ThemedText>}
+        <AdvisoryDisclosure variant="debate" />
+        {detail.moderation_status === 'pending' && (
+          <ThemedText type="smallBold" accessibilityRole="alert">
+            {d.proposal_pending_review}
+          </ThemedText>
+        )}
 
-        {detail.status === 'seconding' && (
+        {actionError && (
+          <ThemedText type="small" accessibilityRole="alert">
+            {actionError}
+          </ThemedText>
+        )}
+
+        {detail.status === 'seconding' && detail.moderation_status !== 'pending' && (
           <View style={[styles.card, { backgroundColor: colors.backgroundElement }]}>
             <View style={[styles.chip, { borderColor: colors.evidence, alignSelf: 'flex-start' }]}>
               <ThemedText type="small" style={{ color: colors.evidence }}>

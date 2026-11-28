@@ -178,8 +178,13 @@ export default function PrioritiesScreen() {
         if (loadGeneration.current !== gen) return;
         setTopics(res.topics);
         if (!seededRef.current) {
-          seededRef.current = true;
           const saved = await get<{ priorities: SavedPriority[] }>('/api/priorities');
+          // Marked seeded only AFTER the saved priorities really loaded (audit
+          // 2026-11-28, mobile M5). It used to be set before the request: one
+          // timeout here, and "Try again" reloaded the topics but never
+          // fetched the saved selections again -- the screen showed none, and
+          // saving then REPLACED everything the person had saved before.
+          seededRef.current = true;
           if (loadGeneration.current === gen && saved.priorities.length > 0) {
             setSel(
               Object.fromEntries(

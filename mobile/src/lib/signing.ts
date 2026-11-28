@@ -25,7 +25,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
 import * as Crypto from 'expo-crypto';
 
-import { adoptSessionId, get, post } from '@/services/api';
+import { adoptSessionId, errorCode, get, onIdentityReplaced, post } from '@/services/api';
 import { reassociatePushToken } from '@/lib/pushNotifications';
 import { canonicalKeyProofPayload } from '@/lib/canonical';
 
@@ -154,11 +154,86 @@ export async function ensureSigningKey(): Promise<{ publicKeyB64: string; finger
 export async function signPayload(
   canonicalPayload: string,
 ): Promise<{ signature: string; publicKeyFingerprint: string }> {
-  const record = await loadRecord();
+  let record = await loadRecord();
   if (!record) throw new Error('no signing key — call ensureSigningKey() first');
+  // Audit 2026-11-28 (mobile H2): this used to sign even when the key had
+  // never been registered (for example the registration request failed
+  // once). The server then rejected the signature and saved NOTHING, while
+  // the app told the user the post went through. An unregistered key never
+  // signs: callers catch this and send the action unsigned, which works.
+  if (!record.registered) {
+    record = await registerIfNeeded(record);
+    if (!record.registered) throw new Error('signing key is not registered yet — sending unsigned');
+  }
   const secretKey = base64ToBytes(record.secretKeyB64);
   return { signature: signWithSecretKey(secretKey, canonicalPayload), publicKeyFingerprint: record.fingerprint };
 }
+
+/** Sign and send a signed action, repairing a rejected signature instead of
+    losing the user's action (audit 2026-11-28, mobile H2).
+
+    The server now answers a rejected signature with HTTP 422
+    { error: "signature_invalid" } (it used to answer 200 and the app read
+    that as success). On that answer this marks the key unregistered,
+    registers it again and retries once with a fresh signature; if the
+    server still refuses, the action is sent unsigned -- signing is an extra
+    assurance, never a condition for taking part. Any other error is thrown
+    to the caller unchanged. */
+export async function postSigned<T = unknown>(
+  path: string,
+  buildPayload: (userId: string) => string,
+  body: Record<string, unknown> = {},
+): Promise<T> {
+  const trySign = async () => {
+    try {
+      await ensureSigningKey();
+      const userId = await currentUserIdForSigning();
+      return await signPayload(buildPayload(userId));
+    } catch (e) {
+      console.error('Signing failed, sending unsigned:', e);
+      return undefined;
+    }
+  };
+  const send = (sig?: { signature: string; publicKeyFingerprint: string }) =>
+    post<T>(path, { ...body, signature: sig?.signature, publicKeyFingerprint: sig?.publicKeyFingerprint });
+
+  const first = await trySign();
+  try {
+    return await send(first);
+  } catch (e) {
+    if (!first || errorCode(e) !== 'signature_invalid') throw e;
+  }
+  // The server does not accept this key for this identity. Re-register and retry once.
+  const record = await loadRecord();
+  if (record) {
+    record.registered = false;
+    await saveRecord(record);
+  }
+  cachedUserId = null;
+  const second = await trySign();
+  try {
+    return await send(second);
+  } catch (e) {
+    if (!second || errorCode(e) !== 'signature_invalid') throw e;
+  }
+  return send(undefined);
+}
+
+/** Removes this device's signing key. Used when the identity it belonged to
+    is gone (signed out, deleted, or replaced by the server). */
+export async function forgetSigningKey(): Promise<void> {
+  cachedUserId = null;
+  try {
+    const SecureStore = await secureStore();
+    await SecureStore.deleteItemAsync(STORE_KEY);
+  } catch (e) {
+    console.error('Could not remove the signing key:', e);
+  }
+}
+
+// A key is bound to one identity. When services/api.ts reports the identity
+// changed underneath us, the old key must not be offered for the new one.
+onIdentityReplaced(forgetSigningKey);
 
 let cachedUserId: string | null = null;
 

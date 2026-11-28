@@ -13,12 +13,20 @@ import { ensureSession, get, hasSession } from '@/services/api';
 
 const VISIT_KEY = 'voteright_visit_jurisdiction';
 
-// Mirrors app/src/lib/jurisdictions.ts's CURRENT_CYCLE_YEAR + nextElectionYear
-// (web-only module, can't be imported here) -- bump alongside that constant
-// and this screen's own on-ballot copy when the next cycle starts.
-const CURRENT_CYCLE_YEAR = 2026;
-function nextElectionYear(termStartYear: number | null, termLengthYears: number): number | null {
-  return termStartYear === null ? null : termStartYear + termLengthYears - 1;
+// The current cycle year is sent by the server with the ballot (cycleYear),
+// which derives it from the calendar (audit 2026-11-28, M13). It used to be a
+// constant typed in here, 2026, that someone had to remember to change. The
+// fallback below is only for a response from an older server.
+function fallbackCycleYear(now = new Date()): number {
+  const y = now.getUTCFullYear();
+  return y % 2 === 0 ? y : y + 1;
+}
+// Mirrors app/src/lib/jurisdictions.ts's nextElectionYear, including the rule
+// that a term which began in November or December began in its own election
+// year (web-only module, can't be imported here).
+function nextElectionYear(termStartYear: number | null, termLengthYears: number, termStartMonth: number | null = null): number | null {
+  if (termStartYear === null) return null;
+  return termStartMonth !== null && termStartMonth >= 11 ? termStartYear + termLengthYears : termStartYear + termLengthYears - 1;
 }
 
 interface StackedOffice {
@@ -31,6 +39,7 @@ interface StackedOffice {
   jurisdiction_name: string;
   term_length_years: number;
   term_start_year: number | null;
+  term_start_month?: number | null;
   // See jurisdictions.ts's StackedOffice (migration 081) -- whether
   // term_start is verified as the CURRENT term's start, not just inferred
   // from source. Defaults false (untrusted); only President/VP are
@@ -53,6 +62,8 @@ interface BallotResponse {
   jurisdictions: { id: string; name: string }[];
   offices: StackedOffice[];
   hasUnnarrowedDistrictSeats: boolean;
+  cycleYear?: number;
+  cycleElectionPassed?: boolean;
   visiting: Jurisdiction | null;
   browsable: {
     ocd_id: string;
@@ -79,7 +90,7 @@ export default function BallotScreen() {
     try {
       if (!(await hasSession())) await ensureSession();
       const visitId = await AsyncStorage.getItem(VISIT_KEY);
-      const res = await get<BallotResponse>(`/api/ballot${visitId ? `?visit=${visitId}` : ''}`);
+      const res = await get<BallotResponse>(`/api/ballot${visitId ? `?visit=${encodeURIComponent(visitId)}` : ''}`);
       setData(res);
     } catch (e) {
       console.error('Ballot load failed:', e);
@@ -177,14 +188,18 @@ export default function BallotScreen() {
                 // next cycle regardless of data); term_start_precise gates
                 // everything else, defaulting to untrusted -- only
                 // President/VP are currently marked precise.
-                const nextYear = nextElectionYear(o.term_start_year, o.term_length_years);
+                const nextYear = nextElectionYear(
+                  o.term_start_year,
+                  o.term_length_years,
+                  o.term_start_precise ? (o.term_start_month ?? null) : null,
+                );
                 const offCycle =
                   o.level !== 'municipal' &&
                   !o.race_id &&
                   o.term_length_years > 2 &&
                   o.term_start_precise &&
                   nextYear !== null &&
-                  nextYear !== CURRENT_CYCLE_YEAR;
+                  nextYear !== (data.cycleYear ?? fallbackCycleYear());
                 const chipLabel = offCycle ? d.seat_off_cycle : o.race_id ? d.seat_tracked : d.seat_not_tracked;
                 const chipColor = o.race_id ? colors.evidence : colors.textSecondary;
                 return (

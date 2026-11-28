@@ -6,11 +6,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { canonicalAccountabilitySupportPayload } from '@/lib/canonical';
-import { currentUserIdForSigning, ensureSigningKey, signPayload } from '@/lib/signing';
-import { ensureSession, get, hasSession, post } from '@/services/api';
+import { postSigned } from '@/lib/signing';
+import { ensureSession, errorCode, get, hasSession } from '@/services/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useLanguagePreference } from '@/hooks/language-preference';
-import { t, tf } from '@/lib/i18n';
+import { serverMessage, t, tf } from '@/lib/i18n';
 
 interface CampaignDetail {
   id: string;
@@ -30,7 +30,9 @@ interface CampaignDetail {
   politician_name: string | null;
   politician_id: string | null;
   supported: boolean;
-  citations: { publisher: string | null; title: string | null }[];
+  // 'pending' = waiting for review, visible to its author only (audit C1).
+  moderation_status?: string;
+  citations: { publisher: string | null; title: string | null; url?: string | null }[];
 }
 
 export default function CampaignScreen() {
@@ -57,12 +59,13 @@ export default function CampaignScreen() {
   const [tier, setTier] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       if (!(await hasSession())) await ensureSession();
       const [res, who] = await Promise.all([
-        get<CampaignDetail>(`/api/accountability/${id}`),
+        get<CampaignDetail>(`/api/accountability/${encodeURIComponent(String(id))}`),
         get<{ tier: string }>('/api/whoami'),
       ]);
       setC(res);
@@ -89,21 +92,19 @@ export default function CampaignScreen() {
     if (!c) return;
     setBusy(true);
     try {
-      let signature: { signature: string; publicKeyFingerprint: string } | undefined;
-      try {
-        await ensureSigningKey();
-        const userId = await currentUserIdForSigning();
-        signature = await signPayload(canonicalAccountabilitySupportPayload({ userId, campaignId: c.id }));
-      } catch (e) {
-        console.error('Signing failed, supporting unsigned:', e);
-      }
-      await post(`/api/accountability/${c.id}/support`, {
-        signature: signature?.signature,
-        publicKeyFingerprint: signature?.publicKeyFingerprint,
-      });
+      const campaignId = c.id;
+      setActionError(null);
+      await postSigned(`/api/accountability/${encodeURIComponent(String(campaignId))}/support`, (userId) =>
+        canonicalAccountabilitySupportPayload({ userId, campaignId }),
+      );
       await load();
     } catch (e) {
       console.error('Support failed:', e);
+      // Audit 2026-11-28 (mobile H2/M3): a refusal ("not eligible", a
+      // rejected signature, a rate limit) used to be completely silent.
+      const code = errorCode(e);
+      if (code === 'verify') router.push('/verify');
+      else setActionError(serverMessage(code, d));
     } finally {
       setBusy(false);
     }
@@ -138,9 +139,18 @@ export default function CampaignScreen() {
         </ThemedText>
 
         <View style={[styles.disclosure, { borderColor: colors.textSecondary }]}>
+          {/* The stored disclosure is generated in English and shown verbatim
+              (7.4). In Spanish the app adds its own translated statement of
+              the same point above it, so the notice is never English-only. */}
+          {lang === 'es' && <ThemedText type="smallBold">{d.campaign_disclosure_lead}</ThemedText>}
           <ThemedText type="small">{c.disclosure_text}</ThemedText>
         </View>
 
+        {c.moderation_status === 'pending' && (
+          <ThemedText type="smallBold" accessibilityRole="alert">
+            {d.camp_pending_review}
+          </ThemedText>
+        )}
         <ThemedText type="small">{c.description}</ThemedText>
         {c.citations.length > 0 && (
           <View style={styles.pickerRow}>
@@ -182,7 +192,7 @@ export default function CampaignScreen() {
           )}
           {c.supported ? (
             <ThemedText type="small">{d.already_supported}</ThemedText>
-          ) : verified && c.status === 'gathering_support' ? (
+          ) : verified && c.status === 'gathering_support' && c.moderation_status !== 'pending' ? (
             <Pressable disabled={busy} onPress={support} style={[styles.actionBtn, { backgroundColor: colors.evidence }]}>
               <ThemedText type="smallBold">{d.support_campaign_btn}</ThemedText>
             </Pressable>
@@ -191,6 +201,11 @@ export default function CampaignScreen() {
               <ThemedText type="smallBold">{d.verify_to_support}</ThemedText>
             </Pressable>
           ) : null}
+          {actionError && (
+            <ThemedText type="small" accessibilityRole="alert">
+              {actionError}
+            </ThemedText>
+          )}
           <ThemedText type="small" themeColor="textSecondary">
             {d.support_attrib_note}
           </ThemedText>

@@ -10,6 +10,7 @@ import { ThemePreferenceProvider } from '@/hooks/theme-preference';
 import { LanguagePreferenceProvider, useLanguagePreference } from '@/hooks/language-preference';
 import { t } from '@/lib/i18n';
 import { registerForPushNotifications, subscribeToPushTokenRotation } from '@/lib/pushNotifications';
+import { revalidateSession } from '@/services/api';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -27,7 +28,10 @@ function RootLayoutNav() {
   // unmount for correctness even though the root layout never actually
   // unmounts in practice.
   useEffect(() => {
-    void registerForPushNotifications();
+    // First confirm the stored session with the server (audit 2026-11-28):
+    // an identity that was deleted or signed out elsewhere is replaced now,
+    // before the push token is registered against it. Never throws.
+    void revalidateSession().finally(() => void registerForPushNotifications());
     return subscribeToPushTokenRotation();
   }, []);
 
@@ -52,6 +56,7 @@ function RootLayoutNav() {
         <Stack.Screen name="accountability/list" options={{ headerShown: true, title: d.title_accountability }} />
         <Stack.Screen name="accountability/[id]" options={{ headerShown: true, title: d.title_campaign }} />
         <Stack.Screen name="settings" options={{ headerShown: true, title: d.title_settings }} />
+        <Stack.Screen name="my-data" options={{ headerShown: true, title: d.title_my_data }} />
         <Stack.Screen name="compare" options={{ headerShown: true, title: d.title_compare }} />
         <Stack.Screen name="notifications" options={{ headerShown: true, title: d.title_notifications }} />
       </Stack>

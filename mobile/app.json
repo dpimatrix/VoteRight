@@ -16,7 +16,7 @@
       "bundleIdentifier": "com.dpimatrix.voteright",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "VoteRight may use your camera to scan your payment card details during payment verification, instead of typing them in by hand."
+        "NSCameraUsageDescription": "VoteRight uses the camera to record a video debate argument, and to scan your payment card if you choose to during payment verification."
       },
       "buildNumber": "14"
     },
@@ -29,7 +29,10 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.dpimatrix.voteright.mobile",
-      "versionCode": 11
+      "versionCode": 11,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
     },
     "web": {
       "output": "static",

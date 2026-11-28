@@ -90,7 +90,7 @@ export default function CompareScreen() {
       (async () => {
         try {
           if (!(await hasSession())) await ensureSession();
-          const res = await get<MatchesResponse>(`/api/matches?race=${race}`);
+          const res = await get<MatchesResponse>(`/api/matches?race=${encodeURIComponent(String(race))}`);
           if (!cancelled) setData(res);
         } catch (e) {
           console.error('Compare load failed:', e);
