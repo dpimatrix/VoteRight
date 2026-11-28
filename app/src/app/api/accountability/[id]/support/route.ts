@@ -2,7 +2,7 @@ import { redirectTo } from "@/lib/redirect";
 import { supportCampaign } from "@/lib/accountability";
 import { verifiedUserId } from "@/lib/anon";
 import { userTier } from "@/lib/debates";
-import { hashContext } from "@/lib/signing";
+import { requestContextOf } from "@/lib/requestContext";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,7 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         ? {
             signature: b.signature,
             publicKeyFingerprint: b.publicKeyFingerprint,
-            contextHash: hashContext(request.headers.get("x-forwarded-for") ?? "unknown", request.headers.get("user-agent") ?? "unknown"),
+            contextHash: (requestContextOf(request).contextHash ?? undefined),
           }
         : undefined,
     );
@@ -40,7 +40,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       ? {
           signature,
           publicKeyFingerprint,
-          contextHash: hashContext(request.headers.get("x-forwarded-for") ?? "unknown", request.headers.get("user-agent") ?? "unknown"),
+          contextHash: (requestContextOf(request).contextHash ?? undefined),
         }
       : undefined,
   );

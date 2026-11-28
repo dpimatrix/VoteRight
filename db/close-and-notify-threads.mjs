@@ -204,8 +204,25 @@ try {
     try {
       // closed_early stays FALSE here -- this is the thread's OWN natural
       // date, not an early close by any definition either other path uses.
-      await client.query(`UPDATE forum_threads SET status = 'closed' WHERE id = $1`, [t.id]);
-      await client.query(`UPDATE issue_proposals SET status = 'referendum' WHERE id = $1`, [t.proposal_id]);
+      // Re-checks status = 'open' (audit db L7): a thread closed by another
+      // path since the SELECT above must not be processed twice.
+      const upd = await client.query(`UPDATE forum_threads SET status = 'closed' WHERE id = $1 AND status = 'open'`, [t.id]);
+      if (upd.rowCount === 0) {
+        await client.query(`ROLLBACK`);
+        continue;
+      }
+      // Only a proposal still in debate advances. Before the audit this set
+      // 'referendum' whatever the current status, which would have revived a
+      // proposal a moderator had rejected while its thread was still open.
+      await client.query(`UPDATE issue_proposals SET status = 'referendum' WHERE id = $1 AND status = 'debating'`, [t.proposal_id]);
+      // Audit web H5: the UI and the privacy notice say agreement votes are
+      // deleted when the debate closes. Same statements as
+      // purgeThreadPrivateVotes() in app/src/lib/debates.ts.
+      await client.query(
+        `DELETE FROM argument_agreement_votes v USING arguments a WHERE a.id = v.argument_id AND a.thread_id = $1`,
+        [t.id],
+      );
+      await client.query(`DELETE FROM call_the_question_votes WHERE thread_id = $1`, [t.id]);
       await client.query(`COMMIT`);
     } catch (e) {
       await client.query(`ROLLBACK`);

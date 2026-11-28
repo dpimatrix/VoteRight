@@ -345,7 +345,11 @@ export async function evidenceForPoliticians(politicianIds: string[]) {
             pp.statement, ci.publisher, ci.title, ci.archive_url
        FROM position_codings pc
        JOIN politician_positions pp ON pp.id = pc.position_id
-       LEFT JOIN citations ci ON ci.id = pp.citation_id
+       JOIN citations ci ON ci.id = pp.citation_id
+      -- SCORING.md S2 "always citation-backed": the INNER JOIN means a coding
+      -- whose position has no citation never reaches the engine, whoever wrote
+      -- the row (audit M5; the database trigger in migration 117 is the
+      -- second lock on the same door).
       WHERE pc.usable_for_scoring AND pp.politician_id = ANY($1)`,
     [politicianIds],
   );
@@ -440,7 +444,10 @@ export async function publishedFlagsFor(politicianId: string) {
             COALESCE((SELECT json_agg(json_build_object('status', e.status, 'note', e.note, 'date', e.recorded_at::date::text) ORDER BY e.recorded_at)
                FROM integrity_flag_status_events e WHERE e.integrity_flag_id = f.id), '[]') AS events
        FROM integrity_flags f
-      WHERE f.politician_id = $1 AND f.published`,
+      WHERE f.politician_id = $1 AND f.published AND f.status = 'upheld'
+        -- Defense in depth behind the DB gate (migration 115): never show a
+        -- finding that has no evidence row.
+        AND EXISTS (SELECT 1 FROM integrity_flag_citations x WHERE x.integrity_flag_id = f.id)`,
     [politicianId],
   );
   return rows as {
@@ -470,32 +477,49 @@ export async function adminFlagDetail(id: string) {
   );
   if (flag.rowCount === 0) return null;
   const events = await db().query(
-    `SELECT e.status, e.note, e.recorded_at::date::text AS date, c.publisher, c.title
+    `SELECT e.status, e.note, e.event_type, e.actor, e.recorded_at::date::text AS date,
+            e.recorded_at AS recorded_at, c.publisher, c.title, c.url
        FROM integrity_flag_status_events e LEFT JOIN citations c ON c.id = e.citation_id
       WHERE e.integrity_flag_id = $1 ORDER BY e.recorded_at`,
     [id],
   );
-  return { ...flag.rows[0], events: events.rows };
+  const cites = await db().query(`SELECT count(*)::int AS n FROM integrity_flag_citations WHERE integrity_flag_id = $1`, [id]);
+  return { ...flag.rows[0], events: events.rows, citation_count: cites.rows[0].n as number };
 }
 
-/** Attach evidence: create a citation, link it, record an append-only event. */
-export async function adminAttachEvidence(flagId: string, url: string, title: string, publisher: string) {
+/** Attach evidence: create a citation, link it, record an append-only event.
+    The URL must be a real https link. publishedAt is the source's own date
+    as the operator read it (never defaulted to today -- audit M2). */
+export async function adminAttachEvidence(
+  flagId: string,
+  url: string,
+  title: string,
+  publisher: string,
+  actor: string,
+  publishedAt?: string | null,
+): Promise<{ ok: true } | { ok: false; reason: "bad_url" | "missing" }> {
+  const { httpsUrl } = await import("./validate");
+  const { insertCitation } = await import("./citations");
+  const clean = httpsUrl(url);
+  if (!clean) return { ok: false, reason: "bad_url" };
+  if (!title.trim() || !publisher.trim()) return { ok: false, reason: "missing" };
   const client = await db().connect();
   try {
     await client.query("BEGIN");
-    const cit = await client.query(
-      `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-       VALUES ($1, 'https://web.archive.org/web/0/' || $1, $2, $3, CURRENT_DATE) RETURNING id`,
-      [url, title, publisher],
-    );
+    const citId = await insertCitation(client, {
+      url: clean,
+      title: title.trim().slice(0, 300),
+      publisher: publisher.trim().slice(0, 150),
+      publishedAt: publishedAt && /^\d{4}-\d{2}-\d{2}$/.test(publishedAt) ? publishedAt : null,
+    });
     await client.query(
       `INSERT INTO integrity_flag_citations (integrity_flag_id, citation_id) VALUES ($1, $2)`,
-      [flagId, cit.rows[0].id],
+      [flagId, citId],
     );
     await client.query(
-      `INSERT INTO integrity_flag_status_events (integrity_flag_id, status, citation_id, note)
-       SELECT $1, status, $2, 'Evidence attached: ' || $3 FROM integrity_flags WHERE id = $1`,
-      [flagId, cit.rows[0].id, title],
+      `INSERT INTO integrity_flag_status_events (integrity_flag_id, status, citation_id, note, event_type, actor)
+       SELECT $1, status, $2, 'Evidence attached: ' || $3, 'evidence', $4 FROM integrity_flags WHERE id = $1`,
+      [flagId, citId, title.trim().slice(0, 300), actor],
     );
     await client.query("COMMIT");
   } catch (e) {
@@ -504,14 +528,37 @@ export async function adminAttachEvidence(flagId: string, url: string, title: st
   } finally {
     client.release();
   }
+  return { ok: true };
 }
 
-export async function adminFlagEvent(flagId: string, note: string) {
-  await db().query(
-    `INSERT INTO integrity_flag_status_events (integrity_flag_id, status, note)
-     SELECT $1, status, $2 FROM integrity_flags WHERE id = $1`,
-    [flagId, note],
+type FlagEventType = "note" | "reply_requested" | "reply_received";
+
+/** Record a workflow step as a TYPED event with the acting admin (audit H1:
+    the reply gate used to be a LIKE match on note text). A reply can only be
+    recorded after a reply request exists, and a reply request only once. */
+export async function adminFlagEvent(
+  flagId: string,
+  eventType: FlagEventType,
+  note: string,
+  actor: string,
+): Promise<{ ok: true } | { ok: false; reason: "no_reply_request" | "already_requested" | "not_open" | "empty" }> {
+  if (!note.trim()) return { ok: false, reason: "empty" };
+  const st = await db().query(
+    `SELECT f.status,
+            EXISTS (SELECT 1 FROM integrity_flag_status_events e
+                     WHERE e.integrity_flag_id = f.id AND e.event_type = 'reply_requested') AS requested
+       FROM integrity_flags f WHERE f.id = $1`,
+    [flagId],
   );
+  if (st.rowCount === 0 || st.rows[0].status !== "open") return { ok: false, reason: "not_open" };
+  if (eventType === "reply_received" && !st.rows[0].requested) return { ok: false, reason: "no_reply_request" };
+  if (eventType === "reply_requested" && st.rows[0].requested) return { ok: false, reason: "already_requested" };
+  await db().query(
+    `INSERT INTO integrity_flag_status_events (integrity_flag_id, status, note, event_type, actor)
+     SELECT $1, status, $2, $3, $4 FROM integrity_flags WHERE id = $1`,
+    [flagId, note.trim().slice(0, 4000), eventType, actor],
+  );
+  return { ok: true };
 }
 
 const REPLY_WINDOW_DAYS = 14;
@@ -530,33 +577,62 @@ const REPLY_WINDOW_DAYS = 14;
     gated the same way: it doesn't publish anything damaging about anyone,
     so there's no real integrity risk in dismissing an obviously frivolous
     flag quickly. */
+/* Audit 2026-11-28 (H1) added three more gates for 'upheld', all checked here
+   on the server and backed by the database (migration 115):
+     1. at least one linked evidence citation -- "published with evidence"
+        used to be written into the trail whether or not any existed;
+     2. the reply gate reads typed events (reply_requested / reply_received),
+        not note prefixes anyone could type;
+     3. two-person rule: when another active admin holds the disputes screen,
+        the admin who sent the right-of-reply request cannot also be the one
+        who upholds. With a single disputes admin the rule cannot apply, and
+        the trail records that the same person did both. */
 export async function adminResolveFlag(
   flagId: string,
   outcome: "upheld" | "dismissed",
   note: string,
-): Promise<{ ok: true } | { ok: false; reason: "reply_window_open" }> {
+  actor: { id: string; username: string },
+): Promise<{ ok: true } | { ok: false; reason: "reply_window_open" | "no_evidence" | "second_admin_required" | "not_open" }> {
+  const cur = await db().query(`SELECT status FROM integrity_flags WHERE id = $1`, [flagId]);
+  if (cur.rowCount === 0 || cur.rows[0].status !== "open") return { ok: false, reason: "not_open" };
+  let soloNote = "";
   if (outcome === "upheld") {
+    const ev = await db().query(`SELECT 1 FROM integrity_flag_citations WHERE integrity_flag_id = $1 LIMIT 1`, [flagId]);
+    if (ev.rowCount === 0) return { ok: false, reason: "no_evidence" };
     const { rows } = await db().query(
       `SELECT
-         bool_or(note LIKE 'REPLY%') AS has_reply,
-         min(recorded_at) FILTER (WHERE note LIKE 'Right of reply sent%') AS reply_sent_at
+         bool_or(event_type = 'reply_received') AS has_reply,
+         min(recorded_at) FILTER (WHERE event_type = 'reply_requested') AS reply_sent_at,
+         (array_agg(actor ORDER BY recorded_at) FILTER (WHERE event_type = 'reply_requested'))[1] AS requested_by
        FROM integrity_flag_status_events WHERE integrity_flag_id = $1`,
       [flagId],
     );
     const r = rows[0];
-    const windowElapsed = r?.reply_sent_at && Date.now() - new Date(r.reply_sent_at).getTime() >= REPLY_WINDOW_DAYS * 86_400_000;
-    if (!r?.has_reply && !windowElapsed) return { ok: false, reason: "reply_window_open" };
+    if (!r?.reply_sent_at) return { ok: false, reason: "reply_window_open" };
+    const windowElapsed = Date.now() - new Date(r.reply_sent_at).getTime() >= REPLY_WINDOW_DAYS * 86_400_000;
+    if (!r.has_reply && !windowElapsed) return { ok: false, reason: "reply_window_open" };
+    const others = await db().query(
+      `SELECT 1 FROM admin_accounts a JOIN admin_screen_access s ON s.admin_id = a.id
+        WHERE s.screen_key = 'disputes' AND a.disabled_at IS NULL AND a.username <> $1 LIMIT 1`,
+      [actor.username],
+    );
+    if ((others.rowCount ?? 0) > 0) {
+      if (r.requested_by && r.requested_by === actor.username) return { ok: false, reason: "second_admin_required" };
+    } else {
+      soloNote = " (Single disputes admin: no second reviewer was available.)";
+    }
   }
   const client = await db().connect();
   try {
     await client.query("BEGIN");
     await client.query(
-      `UPDATE integrity_flags SET status = $2, published = $3, resolved_at = now() WHERE id = $1`,
+      `UPDATE integrity_flags SET status = $2, published = $3, resolved_at = now() WHERE id = $1 AND status = 'open'`,
       [flagId, outcome, outcome === "upheld"],
     );
     await client.query(
-      `INSERT INTO integrity_flag_status_events (integrity_flag_id, status, note) VALUES ($1, $2, $3)`,
-      [flagId, outcome, note],
+      `INSERT INTO integrity_flag_status_events (integrity_flag_id, status, note, event_type, actor)
+       VALUES ($1, $2, $3, 'resolved', $4)`,
+      [flagId, outcome, note + soloNote, actor.username],
     );
     await client.query("COMMIT");
   } catch (e) {
@@ -588,9 +664,16 @@ export async function adminCodingQueue() {
   }[];
 }
 
-export async function adminCodingAction(id: string, action: "confirm" | "reject" | "up" | "down") {
+export async function adminCodingAction(id: string, action: "confirm" | "reject" | "up" | "down", adminUsername: string) {
   if (action === "confirm") {
-    await db().query(`UPDATE position_codings SET confirmed_by_human = TRUE WHERE id = $1`, [id]);
+    // Records who confirmed (audit M5/L6). The database refuses the confirm if
+    // the position has no citation.
+    await db().query(
+      `UPDATE position_codings pc SET confirmed_by_human = TRUE, confirmed_by = $2, confirmed_at = now()
+        WHERE pc.id = $1
+          AND EXISTS (SELECT 1 FROM politician_positions pp WHERE pp.id = pc.position_id AND pp.citation_id IS NOT NULL)`,
+      [id, adminUsername],
+    );
   } else if (action === "reject") {
     await db().query(`DELETE FROM position_codings WHERE id = $1 AND NOT usable_for_scoring`, [id]);
   } else {

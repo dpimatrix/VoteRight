@@ -37,6 +37,17 @@ export function siteOrigin(request: Request): string {
   return process.env.SITE_URL ?? new URL(request.url).origin;
 }
 
+/** Audit 2026-11-28 (open redirect): several routes pass a client-supplied
+    `back` value here. An absolute URL or "//host" would leave the site, so
+    any target whose origin is not this site's own is replaced by "/". */
 export function redirectTo(path: string, request: Request): Response {
-  return Response.redirect(new URL(path, siteOrigin(request)), 303);
+  const origin = siteOrigin(request);
+  let target: URL;
+  try {
+    target = new URL(path, origin);
+  } catch {
+    target = new URL("/", origin);
+  }
+  if (target.origin !== new URL(origin).origin) target = new URL("/", origin);
+  return Response.redirect(target, 303);
 }

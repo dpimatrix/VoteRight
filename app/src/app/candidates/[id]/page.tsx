@@ -385,7 +385,11 @@ export default async function CandidatePage({
             <div className="grouph" style={{ margin: "0.5rem 0 0.2rem" }}>{d.acct_campaigns_h}</div>
             {campaigns.map((c) => (
               <p key={c.id} style={{ fontSize: "0.88rem", margin: "0.25rem 0" }}>
-                <Link href={`/accountability/${c.id}?lang=${lang}`}>{c.description}</Link>{" "}
+                {/* Audit C1: the profile never prints a resident's own sentence about
+                    this person -- only the mechanism and a link to the reviewed campaign. */}
+                <Link href={`/accountability/${c.id}?lang=${lang}`}>
+                  {d.mech[c.mechanism_type as keyof typeof d.mech] ?? c.mechanism_type}
+                </Link>{" "}
                 <span className="cover">· {c.support_count} {d.acct_supporters}</span>
               </p>
             ))}

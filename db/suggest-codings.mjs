@@ -267,8 +267,10 @@ try {
       if (dup.rowCount) continue; // P4
 
       const cit = await client.query(
+        // archive_url stays NULL until db/archive-pending.mjs really captures
+        // the page (audit db M7) -- never a hand-built Wayback URL.
         `INSERT INTO citations (url, archive_url, title, publisher)
-         VALUES ($1, 'https://web.archive.org/web/' || $1, $2, $3)
+         VALUES ($1, NULL, $2, $3)
          RETURNING id`,
         [bill.source_url, `${bill.bill_external_id} · roll call · ${v.vote.toUpperCase()}`, await publisherFor(v.politician_id)],
       );

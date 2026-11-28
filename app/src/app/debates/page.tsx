@@ -10,12 +10,15 @@ export const dynamic = "force-dynamic";
 export default async function DebatesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ lang?: string }>;
+  searchParams: Promise<{ lang?: string; error?: string }>;
 }) {
-  const lang = langFrom((await searchParams).lang);
+  const sp = await searchParams;
+  const lang = langFrom(sp.lang);
   const d = t(lang);
-  const proposals = await listProposals();
   const userId = await currentUserId();
+  const proposals = await listProposals(userId);
+  const listError =
+    sp.error === "rate" ? d.deb_error_rate : sp.error === "invalid" ? d.deb_error_invalid : sp.error ? d.deb_action_error_generic : null;
   const tier = userId ? await userTier(userId) : "unverified";
 
   const groups: { key: string; label: string; items: typeof proposals }[] = [
@@ -34,6 +37,7 @@ export default async function DebatesPage({
           <span className="tag">{lang === "es" ? "Consultivo" : "Advisory"}</span>
           <span>{d.deb_p}</span>
         </div>
+        {listError && <p className="nopos" role="alert">{listError}</p>}
         {tier !== "payment_verified" && (
           <Link className="btn secondary" href={tier === "unverified" ? `/verify?lang=${lang}` : `/verify/payment?lang=${lang}`}>
             {tier === "unverified" ? d.verify_need : d.pay_need}
@@ -50,6 +54,7 @@ export default async function DebatesPage({
                     <span className="sname">
                       {p.title}
                       <span className="smeta">
+                        {p.moderation_status === "pending" ? `${d.deb_pending_review} · ` : ""}
                         {p.status === "seconding"
                           ? `${p.seconds}/${p.second_threshold} ${d.deb_seconds}`
                           : `${p.args} ${d.deb_args}${p.closes ? ` · ${d.deb_closes} ${p.closes}` : ""}`}

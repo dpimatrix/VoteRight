@@ -58,12 +58,17 @@ export default async function AdminPositionsPage({
         votes.map((v) => (
           <div className="card" key={v.bill_external_id} style={v.already_coded ? { opacity: 0.55 } : undefined}>
             <div style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap" }}>
-              <span className={`chip band ${v.vote === "yea" ? "b2" : "bm2"}`}>{v.vote.toUpperCase()}</span>
+              <span className={`chip band ${v.vote === "yea" ? "b2" : v.vote === "nay" ? "bm2" : "b0"}`}>{v.vote.toUpperCase()}</span>
               <strong style={{ flex: 1, fontSize: "0.9rem" }}>{v.bill_external_id} · {v.bill_title}</strong>
               <a className="chip cite" href={v.source_url} target="_blank" rel="noreferrer">▣ record · {v.date}</a>
             </div>
             {v.already_coded && <p className="nopos" style={{ margin: "0.3rem 0 0" }}>Already coded from this record.</p>}
-            {!v.already_coded && (
+            {!v.already_coded && v.vote !== "yea" && v.vote !== "nay" && (
+              <p className="nopos" style={{ margin: "0.3rem 0 0" }}>
+                Not a yea or nay — silence and absence are never coded (CODING-STANDARDS P3).
+              </p>
+            )}
+            {!v.already_coded && (v.vote === "yea" || v.vote === "nay") && (
               <form method="post" action="/api/admin/positions" style={{ display: "flex", flexDirection: "column", gap: "0.4rem", marginTop: "0.45rem" }}>
                 <input type="hidden" name="politician_id" value={selected.id} />
                 <input type="hidden" name="bill_external_id" value={v.bill_external_id} />

@@ -44,7 +44,7 @@ export async function adminAddExpenditure(opts: {
     }
     const cit = await client.query(
       `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-       VALUES ($1, 'https://web.archive.org/web/' || $1, $2, 'MDCRIS / Maryland SBE filings', $3)
+       VALUES ($1, NULL, $2, 'MDCRIS / Maryland SBE filings', $3)
        RETURNING id`,
       [opts.filingUrl, opts.filingTitle || `Independent expenditure filing — ${opts.committeeName.trim()}`, opts.expenditureDate],
     );
@@ -100,7 +100,7 @@ export async function adminAddEndorsement(opts: {
     }
     const cit = await client.query(
       `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-       VALUES ($1, 'https://web.archive.org/web/' || $1, $2, split_part(regexp_replace($1, 'https?://', ''), '/', 1), $3)
+       VALUES ($1, NULL, $2, split_part(regexp_replace($1, 'https?://', ''), '/', 1), $3)
        RETURNING id`,
       [opts.sourceUrl, opts.sourceTitle || `Endorsement announcement — ${opts.orgName.trim()}`, opts.endorsedAt || null],
     );

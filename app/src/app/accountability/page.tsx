@@ -44,7 +44,7 @@ export default async function AccountabilityPage({
           <span>{d.acct_not_signature}</span>
         </div>
 
-        {sp.error && <p className="nopos">{d.deb_action_error_generic}</p>}
+        {sp.error && <p className="nopos" role="alert">{d.acct_create_error}</p>}
 
         <div className="grouph">{d.acct_campaigns_h}</div>
         {campaigns.length === 0 && <p className="nopos">{d.acct_campaigns_none}</p>}
@@ -55,6 +55,7 @@ export default async function AccountabilityPage({
               {c.target_type === "politician" ? c.politician_name : c.reform_title}
               <span className="smeta">
                 {d.mech[c.mechanism_type as keyof typeof d.mech] ?? c.mechanism_type} · {c.support_count} {d.acct_supporters}
+                {c.moderation_status === "pending" ? ` · ${d.acct_pending_review}` : ""}
               </span>
             </span>
             <span className={`chip band ${c.is_binding ? "b2" : "b0"}`}>
@@ -68,6 +69,7 @@ export default async function AccountabilityPage({
             <div className="grouph">{d.acct_start_h}</div>
             {hasCoverage ? (
               <>
+                <p className="nopos">{d.acct_review_note}</p>
                 <div className="card">
                   <div className="pagetitle" style={{ marginTop: 0, fontSize: "1.02rem" }}>{d.acct_target_pol}</div>
                   <form method="post" action="/api/accountability" style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
@@ -80,13 +82,15 @@ export default async function AccountabilityPage({
                       lang={lang}
                       d={d}
                     />
-                    <textarea name="description" rows={3} placeholder={d.acct_desc_ph} required />
+                    <textarea name="description" rows={3} placeholder={d.acct_desc_ph} required minLength={20} maxLength={1500} />
                     <input
                       type="url"
                       name="citation_url"
                       className="statement"
                       style={{ minHeight: 0 }}
-                      placeholder={d.acct_cite_ph}
+                      placeholder={d.acct_cite_required_ph}
+                      pattern="https://.+"
+                      required
                     />
                     <button className="btn" type="submit">{d.acct_submit_politician}</button>
                   </form>
@@ -104,7 +108,7 @@ export default async function AccountabilityPage({
                         lang={lang}
                         d={d}
                       />
-                      <textarea name="description" rows={3} placeholder={d.acct_desc_ph} required />
+                      <textarea name="description" rows={3} placeholder={d.acct_desc_ph} required minLength={20} maxLength={1500} />
                       <input
                         type="url"
                         name="citation_url"

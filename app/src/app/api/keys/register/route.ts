@@ -1,6 +1,7 @@
+import { requestContextOf } from "@/lib/requestContext";
 import { currentOrNewUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
-import { canonicalKeyProofPayload, fingerprint, hashContext, verifySignature } from "@/lib/signing";
+import { canonicalKeyProofPayload, fingerprint, verifySignature } from "@/lib/signing";
 
 /* Registers a participant's signing public key (client-generated Ed25519 keypair,
    private key never sent — see docs/ARCHITECTURE.md §10 non-repudiation design).
@@ -31,10 +32,7 @@ export async function POST(request: Request) {
   if (!verifySignature(canonicalKeyProofPayload({ userId, fingerprint: fp }), proofSignature, publicKey)) {
     return Response.json({ error: "proof of key possession failed to verify" }, { status: 400 });
   }
-  const context = hashContext(
-    request.headers.get("x-forwarded-for") ?? "unknown",
-    request.headers.get("user-agent") ?? "unknown",
-  );
+  const context = (requestContextOf(request).contextHash ?? undefined);
 
   await db().query(
     `INSERT INTO user_key_events (user_id, event, public_key, public_key_fingerprint, context_hash)

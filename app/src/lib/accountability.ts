@@ -1,5 +1,15 @@
 import { db } from "./db";
 import { ownAccountabilityScope, ownOfficeholders } from "./jurisdictions";
+import { insertCitation } from "./citations";
+import { hostOf, httpsUrl } from "./validate";
+
+/* Audit 2026-11-28 (C1): a campaign's free text used to go public the moment
+   it was created, including on the named politician's own profile page, with
+   no review, no required source and no admin remove action. Campaigns now
+   carry moderation_status: 'pending' (author only) until an admin approves,
+   'removed' hides it from everyone. Every public query below filters on it. */
+export const CAMPAIGN_DESCRIPTION_MAX = 1500;
+export const CAMPAIGN_TITLE_MAX = 200;
 
 /* Phase 4 slice 2: accountability pathways (§2.1, §2.1.1, §7.4). The table tells a
    voter, truthfully, what mechanisms actually exist for a given seat — the word
@@ -80,6 +90,7 @@ export async function pathwaysForPolitician(politicianId: string): Promise<{ pat
 export async function listCampaigns(userId: string | null) {
   const { rows } = await db().query(
     `SELECT c.id, c.target_type, c.reform_title, c.description, c.support_count, c.status,
+            c.moderation_status,
             c.external_petition_status, c.created_at::date::text AS date,
             ap.mechanism_type, ap.is_binding, ap.legal_citation,
             pol.full_name AS politician_name, pol.id AS politician_id,
@@ -88,11 +99,14 @@ export async function listCampaigns(userId: string | null) {
        FROM accountability_campaigns c
        JOIN accountability_pathways ap ON ap.id = c.pathway_id
        LEFT JOIN politicians pol ON pol.id = c.politician_id
+      WHERE c.moderation_status = 'approved'
+         OR (c.moderation_status = 'pending' AND c.initiated_by_user_id = $1)
       ORDER BY (c.status = 'gathering_support') DESC, c.support_count DESC, c.created_at DESC`,
     [userId],
   );
   return rows as {
     id: string; target_type: string; reform_title: string | null; description: string;
+    moderation_status: string;
     support_count: number; status: string; external_petition_status: string; date: string;
     mechanism_type: string; is_binding: boolean; legal_citation: string;
     politician_name: string | null; politician_id: string | null; supported: boolean;
@@ -102,6 +116,7 @@ export async function listCampaigns(userId: string | null) {
 export async function campaignDetail(id: string, userId: string | null) {
   const { rows } = await db().query(
     `SELECT c.id, c.target_type, c.reform_title, c.description, c.disclosure_text,
+            c.moderation_status,
             c.support_count, c.status, c.external_petition_status, c.created_at::date::text AS date,
             ap.mechanism_type, ap.is_binding, ap.legal_citation, ap.signature_requirement_note,
             ap.description AS pathway_description,
@@ -110,13 +125,15 @@ export async function campaignDetail(id: string, userId: string | null) {
                      WHERE s.campaign_id = c.id AND s.user_id = $2) AS supported,
             -- Same shape DebateComposer's argument citations already render
             -- in (publisher + title, see debates.ts/debates/[id]/page.tsx).
-            COALESCE((SELECT json_agg(json_build_object('publisher', ci.publisher, 'title', ci.title))
+            COALESCE((SELECT json_agg(json_build_object('publisher', ci.publisher, 'title', ci.title, 'url', ci.url))
                FROM campaign_citations cc JOIN citations ci ON ci.id = cc.citation_id
               WHERE cc.campaign_id = c.id), '[]') AS citations
        FROM accountability_campaigns c
        JOIN accountability_pathways ap ON ap.id = c.pathway_id
        LEFT JOIN politicians pol ON pol.id = c.politician_id
-      WHERE c.id = $1`,
+      WHERE c.id = $1
+        AND (c.moderation_status = 'approved'
+             OR (c.moderation_status = 'pending' AND c.initiated_by_user_id = $2))`,
     [id, userId],
   );
   return rows[0] ?? null;
@@ -128,6 +145,7 @@ export async function campaignsForPolitician(politicianId: string) {
        FROM accountability_campaigns c
        JOIN accountability_pathways ap ON ap.id = c.pathway_id
       WHERE c.politician_id = $1 AND c.status <> 'closed'
+        AND c.moderation_status = 'approved'
       ORDER BY c.support_count DESC`,
     [politicianId],
   );
@@ -162,7 +180,8 @@ export async function supportCampaign(
        )
        SELECT EXISTS (
          SELECT 1 FROM up JOIN accountability_pathways ap ON ap.jurisdiction_id = up.ocd_id
-          WHERE ap.id = (SELECT pathway_id FROM accountability_campaigns WHERE id = $1)
+          WHERE ap.id = (SELECT pathway_id FROM accountability_campaigns
+                          WHERE id = $1 AND moderation_status = 'approved' AND status <> 'closed')
        ) AS eligible`,
       [campaignId, userId],
     );
@@ -221,12 +240,39 @@ export async function createCampaign(opts: {
   // the record" with nowhere structured to put one until now.
   citationUrl?: string;
 }): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+  if (opts.targetType !== "politician" && opts.targetType !== "charter_or_law_change") return { ok: false, reason: "target" };
+  const description = opts.description.trim();
+  if (description.length < 20 || description.length > CAMPAIGN_DESCRIPTION_MAX) return { ok: false, reason: "description" };
+  const reformTitle = opts.reformTitle?.trim();
+  if (opts.targetType === "charter_or_law_change" && (!reformTitle || reformTitle.length > CAMPAIGN_TITLE_MAX))
+    return { ok: false, reason: "title" };
+  // A source link, when given, must be a real https URL. A campaign that
+  // names a politician must always carry one (ARCHITECTURE 2.3).
+  const citationUrl = opts.citationUrl ? httpsUrl(opts.citationUrl) : null;
+  if (opts.citationUrl && !citationUrl) return { ok: false, reason: "citation" };
+  if (opts.targetType === "politician" && !citationUrl) return { ok: false, reason: "citation_required" };
+
+  // Enforce on the server the same scope the creation form is built from:
+  // the pathway must be one of the resident's own, and a named politician
+  // must be one of the resident's own officeholders. Before this the scope
+  // only decided what the form offered; a direct POST could name anyone.
+  const targets = await creatableTargets(opts.userId);
+  if (!targets.pathways.some((x: { id: string }) => x.id === opts.pathwayId)) return { ok: false, reason: "pathway" };
+  if (opts.targetType === "politician") {
+    if (!opts.politicianId || !targets.politicians.some((x) => x.id === opts.politicianId)) return { ok: false, reason: "politician" };
+  }
+
   const pw = await db().query(
-    `SELECT mechanism_type, legal_citation, is_binding FROM accountability_pathways WHERE id = $1`,
+    `SELECT mechanism_type, legal_citation, is_binding, office_id FROM accountability_pathways WHERE id = $1`,
     [opts.pathwayId],
   );
   if (pw.rowCount === 0) return { ok: false, reason: "pathway" };
   const p = pw.rows[0];
+  // An office-specific pathway only applies to the person holding that office.
+  if (opts.targetType === "politician" && p.office_id) {
+    const holds = await db().query(`SELECT 1 FROM politicians WHERE id = $1 AND current_office_id = $2`, [opts.politicianId, p.office_id]);
+    if (holds.rowCount === 0) return { ok: false, reason: "pathway_mismatch" };
+  }
   // A reform campaign only makes sense on the binding petition pathway; a
   // politician campaign never rides the jurisdiction-wide petition row.
   if (opts.targetType === "charter_or_law_change" && p.mechanism_type !== "charter_amendment_petition")
@@ -248,28 +294,19 @@ export async function createCampaign(opts: {
       opts.pathwayId,
       opts.targetType,
       opts.targetType === "politician" ? opts.politicianId : null,
-      opts.targetType === "charter_or_law_change" ? opts.reformTitle : null,
+      opts.targetType === "charter_or_law_change" ? reformTitle : null,
       opts.userId,
-      opts.description,
+      description,
       disclosure,
       p.mechanism_type === "charter_amendment_petition" ? "not_started" : "not_applicable",
     ],
   );
   const campaignId = rows[0].id as string;
-  // Same citation-insert shape as postArgument() in debates.ts -- archive_url
-  // and publisher are derived, never hand-entered (this app never trusts a
-  // self-reported publisher name).
-  if (opts.citationUrl) {
-    const cit = await db().query(
-      `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-       VALUES ($1, 'https://web.archive.org/web/0/' || $1, $1, split_part(regexp_replace($1, 'https?://', ''), '/', 1), CURRENT_DATE)
-       RETURNING id`,
-      [opts.citationUrl],
-    );
-    await db().query(`INSERT INTO campaign_citations (campaign_id, citation_id) VALUES ($1, $2)`, [
-      campaignId,
-      cit.rows[0].id,
-    ]);
+  // The publisher label is derived from the link's host, never typed by the
+  // user; no archive copy is claimed until one really exists (citations.ts).
+  if (citationUrl) {
+    const citId = await insertCitation(db(), { url: citationUrl, title: citationUrl, publisher: hostOf(citationUrl) });
+    await db().query(`INSERT INTO campaign_citations (campaign_id, citation_id) VALUES ($1, $2)`, [campaignId, citId]);
   }
   return { ok: true, id: campaignId };
 }
@@ -336,6 +373,7 @@ export async function similarCampaigns(
          FROM accountability_campaigns
         WHERE target_type = 'charter_or_law_change'
           AND pathway_id = $1
+          AND moderation_status = 'approved'
           AND similarity(reform_title, $2) > 0.3
         ORDER BY similarity(reform_title, $2) DESC
         LIMIT 5`,
@@ -350,6 +388,7 @@ export async function similarCampaigns(
       WHERE c.target_type = 'politician'
         AND c.pathway_id = $1
         AND c.politician_id = $2
+        AND c.moderation_status = 'approved'
       LIMIT 5`,
     [opts.pathwayId, opts.politicianId],
   );
@@ -360,20 +399,58 @@ export async function similarCampaigns(
 export async function adminCampaigns() {
   const { rows } = await db().query(
     `SELECT c.id, c.target_type, c.reform_title, c.support_count, c.status, c.external_petition_status,
-            c.description, ap.mechanism_type, pol.full_name AS politician_name
+            c.description, c.moderation_status, ap.mechanism_type, pol.full_name AS politician_name,
+            COALESCE((SELECT json_agg(ci.url) FROM campaign_citations cc JOIN citations ci ON ci.id = cc.citation_id
+                       WHERE cc.campaign_id = c.id), '[]') AS citation_urls
        FROM accountability_campaigns c
        JOIN accountability_pathways ap ON ap.id = c.pathway_id
        LEFT JOIN politicians pol ON pol.id = c.politician_id
-      ORDER BY c.created_at DESC`,
+      ORDER BY (c.moderation_status = 'pending') DESC, c.created_at DESC`,
   );
   return rows as {
     id: string; target_type: string; reform_title: string | null; support_count: number;
     status: string; external_petition_status: string; description: string;
+    moderation_status: string; citation_urls: string[];
     mechanism_type: string; politician_name: string | null;
   }[];
 }
 
+const MODERATION = ["pending", "approved", "removed"];
+const CAMPAIGN_STATUSES = ["gathering_support", "threshold_met", "submitted_to_authority", "closed"];
+const EXTERNAL_STATUSES = [
+  "not_applicable", "not_started", "gathering_signatures",
+  "submitted_to_board_of_elections", "certified", "on_ballot", "failed_certification",
+];
+
+/** Approve or remove a campaign. A politician-targeted campaign cannot be
+    approved without at least one source link. Records which admin decided. */
+export async function adminModerateCampaign(
+  id: string,
+  decision: string,
+  adminLabel: string,
+): Promise<"ok" | "invalid" | "needs_citation"> {
+  if (!MODERATION.includes(decision)) return "invalid";
+  if (decision === "approved") {
+    const chk = await db().query(
+      `SELECT c.target_type, EXISTS (SELECT 1 FROM campaign_citations cc WHERE cc.campaign_id = c.id) AS cited
+         FROM accountability_campaigns c WHERE c.id = $1`,
+      [id],
+    );
+    if (chk.rowCount === 0) return "invalid";
+    if (chk.rows[0].target_type === "politician" && !chk.rows[0].cited) return "needs_citation";
+  }
+  await db().query(
+    `UPDATE accountability_campaigns
+        SET moderation_status = $2, moderated_by = $3, moderated_at = now()
+      WHERE id = $1`,
+    [id, decision, adminLabel],
+  );
+  return "ok";
+}
+
 export async function adminUpdateCampaign(id: string, status?: string, externalStatus?: string) {
+  if (status && !CAMPAIGN_STATUSES.includes(status)) return;
+  if (externalStatus && !EXTERNAL_STATUSES.includes(externalStatus)) return;
   if (status) await db().query(`UPDATE accountability_campaigns SET status = $2 WHERE id = $1`, [id, status]);
   if (externalStatus)
     await db().query(`UPDATE accountability_campaigns SET external_petition_status = $2 WHERE id = $1`, [id, externalStatus]);

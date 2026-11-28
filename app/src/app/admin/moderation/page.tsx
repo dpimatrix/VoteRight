@@ -1,6 +1,6 @@
 import { hasAdminAccess } from "@/lib/adminAuth";
 import { AdminAccessDenied } from "@/components/AdminAccessDenied";
-import { moderationQueue, reportedThreadsQueue } from "@/lib/debates";
+import { moderationQueue, proposalModerationQueue, reportedThreadsQueue } from "@/lib/debates";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +11,45 @@ export default async function ModerationPage({
 }) {
   if (!(await hasAdminAccess("moderation"))) return <AdminAccessDenied screen="moderation" />;
   const sp = await searchParams;
-  const [queue, reported] = await Promise.all([moderationQueue(), reportedThreadsQueue()]);
+  const [queue, reported, proposals] = await Promise.all([moderationQueue(), reportedThreadsQueue(), proposalModerationQueue()]);
   return (
     <>
+      <div className="pagetitle">Proposal review</div>
+      <p className="sub">
+        A new proposal is visible only to its author until it is approved here. Read the title and
+        body for claims about named people before approving. Removing a proposal hides it everywhere
+        and closes its debate thread, if one is open, without sending it to a referendum.
+      </p>
+      {proposals.length === 0 && <p className="nopos">No proposals to review.</p>}
+      {proposals.map((p) => (
+        <div className="card" key={p.id}>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap" }}>
+            <strong style={{ flex: 1 }}>{p.title}</strong>
+            <span className={`chip band ${p.moderation_status === "pending" ? "b0" : "b2"}`}>
+              {p.moderation_status === "pending" ? "Pending review" : `Public · ${p.status}`}
+            </span>
+            <span className="cover">{p.date}</span>
+          </div>
+          <div className="cover" style={{ margin: "0.2rem 0" }}>{p.display_name} · {p.topic} · {p.jurisdiction}</div>
+          <p style={{ fontSize: "0.92rem", whiteSpace: "pre-wrap" }}>{p.body}</p>
+          <div className="admform">
+            {p.moderation_status === "pending" && (
+              <form method="post" action={`/api/admin/moderation/${p.id}`} style={{ flex: 1, display: "flex" }}>
+                <input type="hidden" name="kind" value="proposal" />
+                <input type="hidden" name="action" value="approved" />
+                <button type="submit" style={{ width: "100%" }}>Approve</button>
+              </form>
+            )}
+            <form method="post" action={`/api/admin/moderation/${p.id}`} style={{ flex: 1, display: "flex" }}>
+              <input type="hidden" name="kind" value="proposal" />
+              <input type="hidden" name="action" value="removed" />
+              <button type="submit" style={{ width: "100%" }}>Remove</button>
+            </form>
+          </div>
+        </div>
+      ))}
+
+      <div style={{ marginTop: "1.5rem" }} />
       <div className="pagetitle">Reported debate threads</div>
       {sp.forceCloseFailed === "1" && (
         <p className="nopos">
@@ -80,6 +116,17 @@ export default async function ModerationPage({
           )}
           {q.format === "audio" && q.audio_url && (
             <audio controls preload="metadata" src={q.audio_url} style={{ width: "100%" }} />
+          )}
+          {q.citation_urls.length > 0 && (
+            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", margin: "0.3rem 0" }}>
+              {q.citation_urls.map((u) =>
+                /^https:\/\//.test(u) ? (
+                  <a key={u} className="chip userlink" href={u} target="_blank" rel="noreferrer noopener">↗ {u}</a>
+                ) : (
+                  <span key={u} className="chip userlink">↗ {u}</span>
+                ),
+              )}
+            </div>
           )}
           {q.claim_text && (
             <p className="nopos" style={{ margin: "0.3rem 0" }}>

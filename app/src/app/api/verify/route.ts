@@ -2,13 +2,12 @@ import { redirectTo } from "@/lib/redirect";
 import { currentOrNewUserId } from "@/lib/anon";
 import { verifyAddress } from "@/lib/debates";
 import { DEMAND_THRESHOLD } from "@/lib/jurisdictionDemand";
-import { hashContext } from "@/lib/signing";
+import { requestContextOf } from "@/lib/requestContext";
 
 export async function POST(request: Request) {
   const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
   const userId = await currentOrNewUserId();
-  const ip = request.headers.get("x-forwarded-for");
-  const requestContext = { ip, contextHash: hashContext(ip ?? "unknown", request.headers.get("user-agent") ?? "unknown") };
+  const requestContext = requestContextOf(request);
 
   if (isJson) {
     const { address } = (await request.json()) as { address?: string };

@@ -45,12 +45,22 @@ export default async function CampaignPage({
           <span>{c.disclosure_text}</span>
         </div>
 
+        {c.moderation_status === "pending" && <p className="pill neutral" role="status">{d.acct_pending_review}</p>}
         <p style={{ fontSize: "0.92rem" }}>{c.description}</p>
-        {(c.citations as { publisher: string | null; title: string | null }[]).length > 0 && (
+        {/* A link the organizer supplied is shown as exactly that: host only,
+            clickable, never styled or titled like one of our own sourced-fact
+            citations (ARCHITECTURE 2.3, registers must not blur). */}
+        {(c.citations as { publisher: string | null; url: string | null }[]).length > 0 && (
           <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginBottom: "0.4rem" }}>
-            {(c.citations as { publisher: string | null; title: string | null }[]).map((cite, i) => (
-              <span key={i} className="chip cite">▣ {cite.publisher} · {cite.title}</span>
-            ))}
+            {(c.citations as { publisher: string | null; url: string | null }[]).map((cite, i) =>
+              cite.url && /^https:\/\//.test(cite.url) ? (
+                <a key={i} className="chip userlink" href={cite.url} target="_blank" rel="noreferrer noopener nofollow ugc">
+                  ↗ {d.acct_user_link}: {cite.publisher}
+                </a>
+              ) : (
+                <span key={i} className="chip userlink">↗ {d.acct_user_link}: {cite.publisher}</span>
+              ),
+            )}
           </div>
         )}
 
@@ -81,7 +91,7 @@ export default async function CampaignPage({
           {sp.e === "nel" && <p className="pill broken">{d.acct_not_eligible}</p>}
           {c.supported ? (
             <p className="pill kept" style={{ margin: "0.4rem 0 0" }}>{d.acct_supported}</p>
-          ) : verified && c.status === "gathering_support" ? (
+          ) : verified && c.status === "gathering_support" && c.moderation_status === "approved" ? (
             <form method="post" action={`/api/accountability/${id}/support`}>
               <input type="hidden" name="lang" value={lang} />
               <button className="btn" type="submit">{d.acct_support}</button>

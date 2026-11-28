@@ -490,7 +490,7 @@ export async function recordCommitment(opts: {
     if (opts.citationUrl) {
       const cit = await client.query(
         `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-         VALUES ($1, 'https://web.archive.org/web/0/' || $1, $2, split_part(regexp_replace($1, 'https?://', ''), '/', 1), CURRENT_DATE)
+         VALUES ($1, NULL, $2, split_part(regexp_replace($1, 'https?://', ''), '/', 1), NULL) -- archive_url stays NULL until db/archive-pending.mjs really captures the page; published_at is never guessed (audit M2)
          RETURNING id`,
         [opts.citationUrl, opts.citationTitle ?? opts.citationUrl],
       );

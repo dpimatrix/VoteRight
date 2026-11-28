@@ -242,6 +242,14 @@ a.seat:active, a.cand:active { transform: scale(0.99); background: var(--surface
   font-size: 0.72rem; color: var(--ev); border-color: var(--ev); background: var(--cite-bg);
   border-radius: 7px; white-space: normal; border-width: 1px;
 }
+/* A link typed by a resident (debate argument, campaign). Deliberately NOT the
+   teal sourced-fact look of .chip.cite: advisory gold, dashed, so community
+   voice never borrows the visual weight of a verified citation (audit M3). */
+.chip.userlink {
+  font-weight: 600; font-size: 0.72rem; color: var(--adv); border: 1px dashed var(--adv);
+  background: transparent; border-radius: 7px; white-space: normal; text-decoration: none;
+  overflow-wrap: anywhere;
+}
 .band { border-radius: 8px; }
 .band.b2 { background: var(--agree); color: var(--b2-fg); }
 .band.b1 { background: var(--b1-bg); color: var(--b1-fg); border-color: var(--agree); }

@@ -15,7 +15,7 @@ interface Arg {
   video_duration_seconds: number | null; transcript_text: string | null;
   agree_count: number; disagree_count: number; pass_count: number;
   display_name: string; mine: boolean; is_supporter: boolean;
-  citations: { publisher: string; title: string }[];
+  citations: { publisher: string; title: string; url?: string | null }[];
   my_vote: string | null;
 }
 
@@ -37,6 +37,9 @@ function actionErrorMessage(code: string, d: ReturnType<typeof t>): string {
     not_approved: d.deb_action_error_not_approved,
     not_found: d.deb_action_error_not_found,
     invalid: d.deb_action_error_invalid,
+    jurisdiction: d.deb_error_jurisdiction,
+    not_eligible: d.deb_error_jurisdiction,
+    rate: d.deb_error_rate,
   };
   return byCode[code] ?? d.deb_action_error_generic;
 }
@@ -79,9 +82,10 @@ export default async function DebatePage({
         <div className="pagetitle">{detail.title}</div>
         <p className="sub">{detail.topic}</p>
         <p style={{ fontSize: "0.92rem" }}>{detail.body}</p>
-        {sp.error && <p className="nopos">{actionErrorMessage(sp.error, d)}</p>}
+        {sp.error && <p className="nopos" role="alert">{actionErrorMessage(sp.error, d)}</p>}
+        {detail.moderation_status === "pending" && <p className="pill pending" role="status">⟳ {d.deb_pending_review}</p>}
 
-        {detail.status === "seconding" && (
+        {detail.status === "seconding" && detail.moderation_status === "approved" && (
           <div className="card">
             <span className="chip band b1">
               {detail.seconds}/{detail.second_threshold} {d.deb_seconds}
@@ -205,9 +209,18 @@ export default async function DebatePage({
                 )}
                 {a.citations.length > 0 && (
                   <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginBottom: "0.4rem" }}>
-                    {a.citations.map((c, i) => (
-                      <span key={i} className="chip cite">▣ {c.publisher} · {c.title}</span>
-                    ))}
+                    {/* Audit M3: a debater's link is community voice. It is shown as a
+                        clickable link labelled with its own host, in the advisory style,
+                        never as a sourced-fact citation chip with a user-typed title. */}
+                    {a.citations.map((c, i) =>
+                      c.url && /^https:\/\//.test(c.url) ? (
+                        <a key={i} className="chip userlink" href={c.url} target="_blank" rel="noreferrer noopener nofollow ugc">
+                          ↗ {d.deb_user_link}: {c.publisher}
+                        </a>
+                      ) : (
+                        <span key={i} className="chip userlink">↗ {d.deb_user_link}: {c.publisher}</span>
+                      ),
+                    )}
                   </div>
                 )}
                 {a.moderation_status === "pending" ? (

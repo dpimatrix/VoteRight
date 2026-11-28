@@ -11,7 +11,7 @@ export default async function DisputeDetail({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ replyWindowOpen?: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   if (!(await hasAdminAccess("disputes"))) return <AdminAccessDenied screen="disputes" />;
   const { id } = await params;
@@ -20,10 +20,23 @@ export default async function DisputeDetail({
   if (!flag) notFound();
 
   const act = `/api/admin/flags/${id}`;
-  const hasReply = flag.events.some((e: { note: string | null }) => e.note?.includes("REPLY"));
-  const replySentEvent = flag.events.find((e: { note: string | null; date: string }) =>
-    e.note?.startsWith("Right of reply sent"),
+  // Typed events, not note text (audit H1) -- the same fields the server gate reads.
+  const hasReply = flag.events.some((e: { event_type: string | null }) => e.event_type === "reply_received");
+  const replySentEvent = flag.events.find((e: { event_type: string | null; recorded_at: string }) =>
+    e.event_type === "reply_requested",
   );
+  const hasEvidence = flag.citation_count > 0;
+  const ERRORS: Record<string, string> = {
+    reply_window_open: "Can't uphold yet — no right-of-reply request is on record, or the candidate hasn't replied and 14 days haven't passed since it was sent.",
+    no_evidence: "Can't uphold — attach at least one evidence citation first. Nothing is published without a source.",
+    second_admin_required: "Can't uphold — you sent the right-of-reply request, so a different disputes admin must review and uphold.",
+    not_open: "This flag is no longer open.",
+    bad_url: "The evidence link must be a full https:// address.",
+    missing: "Evidence needs a title and a publisher.",
+    no_reply_request: "Record the right-of-reply request before recording a reply.",
+    already_requested: "A right-of-reply request is already on record.",
+    empty: "That field can't be empty.",
+  };
   const replySent = !!replySentEvent;
   // Found live 2026-08-29: this used to unlock Uphold/Dismiss the instant
   // replySent went true (the request was merely SENT), not after the 14
@@ -32,8 +45,8 @@ export default async function DisputeDetail({
   // side regardless of what this page shows -- this just keeps the button
   // itself from appearing misleadingly early.
   const replyWindowElapsed =
-    !!replySentEvent && Date.now() - new Date(replySentEvent.date).getTime() >= 14 * 86_400_000;
-  const canResolve = hasReply || replyWindowElapsed;
+    !!replySentEvent && Date.now() - new Date(replySentEvent.recorded_at).getTime() >= 14 * 86_400_000;
+  const canResolve = hasEvidence && replySent && (hasReply || replyWindowElapsed);
 
   return (
     <>
@@ -50,31 +63,35 @@ export default async function DisputeDetail({
         <p style={{ fontSize: "0.92rem" }}>{flag.description}</p>
 
         {flag.events.map(
-          (e: { status: string; note: string | null; date: string; publisher: string | null; title: string | null }, i: number) => (
+          (e: { status: string; note: string | null; date: string; publisher: string | null; title: string | null; actor: string | null }, i: number) => (
             <div key={i} className="histline">
               <span className="hd">{e.date}</span>
               <span className="hl">{e.status}</span>
-              <span style={{ flex: 1, minWidth: "14ch" }}>{e.note}</span>
+              <span style={{ flex: 1, minWidth: "14ch" }}>{e.note}{e.actor ? ` — ${e.actor}` : ""}</span>
               {e.publisher && <span className="chip cite">▣ {e.publisher} · {e.title}</span>}
             </div>
           ),
         )}
+
+        {sp.error && <p className="nopos" role="alert">{ERRORS[sp.error] ?? "The action failed."}</p>}
 
         {flag.status === "open" && (
           <>
             <div className="grouph">Attach evidence (creates a citation + event)</div>
             <form className="admform" method="post" action={act}>
               <input type="hidden" name="action" value="evidence" />
-              <input type="text" name="url" placeholder="Source URL" aria-label="Source URL" required />
+              <input type="url" name="url" placeholder="Source URL (https://)" aria-label="Source URL" pattern="https://.+" required />
               <input type="text" name="title" placeholder="Title" aria-label="Title" required />
               <input type="text" name="publisher" placeholder="Publisher" aria-label="Publisher" required />
+              <input type="date" name="published_at" aria-label="Date the source was published (leave empty if unknown)" />
               <button type="submit">Attach</button>
             </form>
 
             {!replySent ? (
               <form className="admform" method="post" action={act}>
                 <input type="hidden" name="action" value="reply_request" />
-                <button type="submit">Send right of reply (14-day window)</button>
+                <input type="text" name="note" placeholder="How and when the request was delivered (e.g. email to campaign@…, 2026-12-01)" aria-label="How the request was delivered" required />
+                <button type="submit">Record right-of-reply request (14-day window)</button>
               </form>
             ) : (
               <form className="admform" method="post" action={act}>
@@ -85,12 +102,6 @@ export default async function DisputeDetail({
             )}
 
             <div className="grouph">Resolve</div>
-            {sp.replyWindowOpen === "1" && (
-              <p className="nopos">
-                Can&apos;t uphold yet — the candidate hasn&apos;t replied, and 14 days haven&apos;t passed since the
-                right-of-reply request was sent.
-              </p>
-            )}
             {/* Dismiss carries no publication risk (nothing damaging goes public), so it's
                 never gated on the reply window -- only Uphold, which does, is. */}
             <div className="admform">
@@ -108,12 +119,12 @@ export default async function DisputeDetail({
             {!canResolve && (
               <button className="gatebtn" disabled>
                 Uphold &amp; publish — blocked
-                <small>Unlocks once the candidate replies, or 14 days pass since the right-of-reply request was sent</small>
+                <small>Needs at least one evidence citation, a recorded right-of-reply request, and then either the candidate&apos;s reply or 14 days. If another disputes admin exists, a different admin than the one who sent the request must uphold.</small>
               </button>
             )}
             <button className="gatebtn" disabled>
               Publish flag — blocked
-              <small>CHECK (NOT published OR status &lt;&gt; &apos;open&apos;) — a flag in dispute can never go public</small>
+              <small>CHECK (NOT published OR status = &apos;upheld&apos;) plus an evidence trigger — only an upheld, cited flag can go public</small>
             </button>
           </>
         )}

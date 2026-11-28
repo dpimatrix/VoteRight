@@ -202,7 +202,7 @@ LOOP
   SELECT id INTO top FROM topics WHERE name = r->>'topic';
   SELECT id INTO ax FROM topic_axes WHERE topic_id = top;
   INSERT INTO citations (url, archive_url, title, publisher, published_at)
-   VALUES ('https://' || (r->>'pub') || '/seed', 'https://web.archive.org/web/0/' || (r->>'pub'), r->>'title', r->>'pub', (r->>'date')::date)
+   VALUES ('https://' || (r->>'pub') || '/seed', 'https://web.archive.org/web/20260101000000/' || (r->>'pub'), r->>'title', r->>'pub', (r->>'date')::date)
    RETURNING id INTO cit;
   INSERT INTO politician_positions (politician_id, topic_id, statement, source_type, citation_id, recorded_at)
    VALUES (('00000000-0000-4000-8000-000000000' || (r->>'pol'))::uuid, top, r->>'stmt', r->>'src', cit, (r->>'date')::timestamptz)
@@ -217,10 +217,10 @@ INSERT INTO endorsing_organizations (id, name, org_type) VALUES
  ('00000000-0000-4000-8000-000000000601', 'County Educators Union (fictional)', 'union'),
  ('00000000-0000-4000-8000-000000000602', 'Metro Area Builders Association (fictional)', 'trade_association');
 INSERT INTO citations (id, url, archive_url, title, publisher, published_at) VALUES
- ('00000000-0000-4000-8000-000000000801', 'https://educators.example/endorsements', 'https://web.archive.org/web/0/educators.example', '2026 endorsements', 'educators.example', '2026-05-01'),
- ('00000000-0000-4000-8000-000000000802', 'https://builders.example/endorsements', 'https://web.archive.org/web/0/builders.example', '2026 endorsements', 'builders.example', '2026-05-05'),
- ('00000000-0000-4000-8000-000000000803', 'https://elections.maryland.gov/filings/example-1', 'https://web.archive.org/web/0/sbe-filing-1', 'Independent expenditure report (sample)', 'MD SBE filings', '2026-06-01'),
- ('00000000-0000-4000-8000-000000000804', 'https://elections.maryland.gov/filings/example-2', 'https://web.archive.org/web/0/sbe-filing-2', 'Independent expenditure report (sample)', 'MD SBE filings', '2026-06-10');
+ ('00000000-0000-4000-8000-000000000801', 'https://educators.example/endorsements', 'https://web.archive.org/web/20260101000000/educators.example', '2026 endorsements', 'educators.example', '2026-05-01'),
+ ('00000000-0000-4000-8000-000000000802', 'https://builders.example/endorsements', 'https://web.archive.org/web/20260101000000/builders.example', '2026 endorsements', 'builders.example', '2026-05-05'),
+ ('00000000-0000-4000-8000-000000000803', 'https://elections.maryland.gov/filings/example-1', 'https://web.archive.org/web/20260101000000/sbe-filing-1', 'Independent expenditure report (sample)', 'MD SBE filings', '2026-06-01'),
+ ('00000000-0000-4000-8000-000000000804', 'https://elections.maryland.gov/filings/example-2', 'https://web.archive.org/web/20260101000000/sbe-filing-2', 'Independent expenditure report (sample)', 'MD SBE filings', '2026-06-10');
 INSERT INTO endorsements (organization_id, candidacy_id, endorsed_at, citation_id) VALUES
  ('00000000-0000-4000-8000-000000000601', '00000000-0000-4000-8000-000000000211', '2026-05-01', '00000000-0000-4000-8000-000000000801'),
  ('00000000-0000-4000-8000-000000000601', '00000000-0000-4000-8000-000000000215', '2026-05-01', '00000000-0000-4000-8000-000000000801'),
@@ -265,14 +265,14 @@ FOR r IN SELECT * FROM jsonb_array_elements($J$[
 LOOP
   SELECT id INTO top FROM topics WHERE name = r->>'topic';
   INSERT INTO citations (url, archive_url, title, publisher, published_at)
-   VALUES ('https://' || (r->'hist'->0->>'pub') || '/pledge', 'https://web.archive.org/web/0/pledge', 'Pledge: ' || (r->>'stmt'), r->'hist'->0->>'pub', (r->>'made')::date)
+   VALUES ('https://' || (r->'hist'->0->>'pub') || '/pledge', 'https://web.archive.org/web/20260101000000/pledge', 'Pledge: ' || (r->>'stmt'), r->'hist'->0->>'pub', (r->>'made')::date)
    RETURNING id INTO cit;
   INSERT INTO promises (politician_id, topic_id, statement, made_at, origin_citation_id, current_status)
    VALUES (('00000000-0000-4000-8000-000000000' || (r->>'pol'))::uuid, top, r->>'stmt', (r->>'made')::date, cit, r->>'status')
    RETURNING id INTO pid;
   FOR ev IN SELECT * FROM jsonb_array_elements(r->'hist') LOOP
     INSERT INTO citations (url, archive_url, title, publisher, published_at)
-     VALUES ('https://' || (ev->>'pub') || '/evt', 'https://web.archive.org/web/0/evt', ev->>'note', ev->>'pub', (ev->>'d')::date)
+     VALUES ('https://' || (ev->>'pub') || '/evt', 'https://web.archive.org/web/20260101000000/evt', ev->>'note', ev->>'pub', (ev->>'d')::date)
      RETURNING id INTO cit;
     INSERT INTO promise_status_events (promise_id, status, citation_id, note, recorded_at)
      VALUES (pid, ev->>'st', cit, ev->>'note', (ev->>'d')::timestamptz);
@@ -282,16 +282,16 @@ END $$;
 
 -- ── Integrity flags: one OPEN (admin demo), one UPHELD·published, one DISMISSED ──
 INSERT INTO citations (id, url, archive_url, title, publisher, published_at) VALUES
- ('00000000-0000-4000-8000-000000000811', 'https://legistar.example/fy27-levy', 'https://web.archive.org/web/0/fy27', 'FY27 levy adjustment · roll call', 'Legistar', '2026-06-20'),
- ('00000000-0000-4000-8000-000000000812', 'https://mailer-archive.example/breuer-ff', 'https://web.archive.org/web/0/breuer-ff', 'Mailer scan: "endorsed by county firefighters"', 'VoteRight archive', '2026-05-15'),
- ('00000000-0000-4000-8000-000000000813', 'https://iaff-local.example/endorsements', 'https://web.archive.org/web/0/iaff', 'Firefighters 2026 endorsement list (Breuer absent)', 'iaff-local.example', '2026-05-01'),
- ('00000000-0000-4000-8000-000000000814', 'https://council-archive.example/2023-hours', 'https://web.archive.org/web/0/hours', '2023 office-hours calendar archive', 'Council calendar', '2026-04-12');
+ ('00000000-0000-4000-8000-000000000811', 'https://legistar.example/fy27-levy', 'https://web.archive.org/web/20260101000000/fy27', 'FY27 levy adjustment · roll call', 'Legistar', '2026-06-20'),
+ ('00000000-0000-4000-8000-000000000812', 'https://mailer-archive.example/breuer-ff', 'https://web.archive.org/web/20260101000000/breuer-ff', 'Mailer scan: "endorsed by county firefighters"', 'VoteRight archive', '2026-05-15'),
+ ('00000000-0000-4000-8000-000000000813', 'https://iaff-local.example/endorsements', 'https://web.archive.org/web/20260101000000/iaff', 'Firefighters 2026 endorsement list (Breuer absent)', 'iaff-local.example', '2026-05-01'),
+ ('00000000-0000-4000-8000-000000000814', 'https://council-archive.example/2023-hours', 'https://web.archive.org/web/20260101000000/hours', '2023 office-hours calendar archive', 'Council calendar', '2026-04-12');
 
 INSERT INTO integrity_flags (id, politician_id, description, status, published) VALUES
  ('00000000-0000-4000-8000-000000000901', '00000000-0000-4000-8000-000000000202',
   'Stated "no property-tax increase this term" (At-large forum, 2026-05) — voted YES on the FY27 levy adjustment (2026-06).', 'open', FALSE),
  ('00000000-0000-4000-8000-000000000902', '00000000-0000-4000-8000-000000000204',
-  'Mailer claims "endorsed by county firefighters" — no such endorsement on file.', 'upheld', TRUE),
+  'Mailer claims "endorsed by county firefighters" — no such endorsement on file.', 'upheld', FALSE),
  ('00000000-0000-4000-8000-000000000903', '00000000-0000-4000-8000-000000000201',
   'Claimed all 2023 district office hours were held — one district session was unverifiable.', 'dismissed', FALSE);
 
@@ -299,6 +299,10 @@ INSERT INTO integrity_flag_citations (integrity_flag_id, citation_id) VALUES
  ('00000000-0000-4000-8000-000000000902', '00000000-0000-4000-8000-000000000812'),
  ('00000000-0000-4000-8000-000000000902', '00000000-0000-4000-8000-000000000813'),
  ('00000000-0000-4000-8000-000000000903', '00000000-0000-4000-8000-000000000814');
+
+-- Published only after its citations exist: the publish trigger (migration 115)
+-- refuses a published flag with no evidence row.
+UPDATE integrity_flags SET published = TRUE WHERE id = '00000000-0000-4000-8000-000000000902';
 
 INSERT INTO integrity_flag_status_events (integrity_flag_id, status, citation_id, note, recorded_at) VALUES
  ('00000000-0000-4000-8000-000000000901', 'open', '00000000-0000-4000-8000-000000000811', 'System: voting-record contradiction detected at ingestion.', '2026-07-10'),
@@ -320,7 +324,7 @@ LOOP
   SELECT id INTO top FROM topics WHERE name = r->>'topic';
   SELECT id INTO ax FROM topic_axes WHERE topic_id = top;
   INSERT INTO citations (url, archive_url, title, publisher, published_at)
-   VALUES ('https://' || (r->>'pub') || '/p2', 'https://web.archive.org/web/0/p2', r->>'title', r->>'pub', (r->>'date')::date)
+   VALUES ('https://' || (r->>'pub') || '/p2', 'https://web.archive.org/web/20260101000000/p2', r->>'title', r->>'pub', (r->>'date')::date)
    RETURNING id INTO cit;
   INSERT INTO politician_positions (politician_id, topic_id, statement, source_type, citation_id, recorded_at)
    VALUES (('00000000-0000-4000-8000-000000000' || (r->>'pol'))::uuid, top, r->>'stmt', r->>'src', cit, (r->>'date')::timestamptz)
@@ -381,11 +385,11 @@ DO $$
 DECLARE c1 uuid; c2 uuid; c3 uuid;
 BEGIN
   INSERT INTO citations (url, archive_url, title, publisher, published_at)
-   VALUES ('https://planning.example/corridor-study', 'https://web.archive.org/web/0/corridor', 'Corridor capacity study', 'Planning Board', '2025-10-01') RETURNING id INTO c1;
+   VALUES ('https://planning.example/corridor-study', 'https://web.archive.org/web/20260101000000/corridor', 'Corridor capacity study', 'Planning Board', '2025-10-01') RETURNING id INTO c1;
   INSERT INTO citations (url, archive_url, title, publisher, published_at)
-   VALUES ('https://census.example/acs-commute', 'https://web.archive.org/web/0/acs', 'ACS commute data', 'U.S. Census', '2024-09-01') RETURNING id INTO c2;
+   VALUES ('https://census.example/acs-commute', 'https://web.archive.org/web/20260101000000/acs', 'ACS commute data', 'U.S. Census', '2024-09-01') RETURNING id INTO c2;
   INSERT INTO citations (url, archive_url, title, publisher, published_at)
-   VALUES ('https://mcps.example/capacity-2026', 'https://web.archive.org/web/0/mcps', 'School capacity report', 'MCPS', '2026-02-01') RETURNING id INTO c3;
+   VALUES ('https://mcps.example/capacity-2026', 'https://web.archive.org/web/20260101000000/mcps', 'School capacity report', 'MCPS', '2026-02-01') RETURNING id INTO c3;
   INSERT INTO argument_citations (argument_id, citation_id) VALUES
    ('00000000-0000-4000-8000-000000000d01', c1),
    ('00000000-0000-4000-8000-000000000d01', c2),
@@ -486,10 +490,10 @@ INSERT INTO voter_mandates (id, referendum_id, office_id, mandate_summary, turno
 
 -- §7.9: every active at-large candidacy answers on the record (or visibly doesn't).
 INSERT INTO citations (id, url, archive_url, title, publisher, published_at) VALUES
- ('00000000-0000-4000-8000-000000000e61', 'https://mayatrent.example/transparency', 'https://web.archive.org/web/0/trent-transparency', 'Transparency plank', 'mayatrent.example', (now() - interval '35 days')::date),
- ('00000000-0000-4000-8000-000000000e62', 'https://quintanaforcouncil.example/mandates', 'https://web.archive.org/web/0/quintana-mandates', 'Answers to the VoteRight mandate questionnaire', 'quintanaforcouncil.example', (now() - interval '33 days')::date),
- ('00000000-0000-4000-8000-000000000e63', 'https://okafor2026.example/contracts-response', 'https://web.archive.org/web/0/okafor-contracts', 'On the contract dashboard proposal', 'okafor2026.example', (now() - interval '30 days')::date),
- ('00000000-0000-4000-8000-000000000e64', 'https://ramanforall.example/openbooks', 'https://web.archive.org/web/0/raman-openbooks', 'Open books commitment', 'ramanforall.example', (now() - interval '28 days')::date);
+ ('00000000-0000-4000-8000-000000000e61', 'https://mayatrent.example/transparency', 'https://web.archive.org/web/20260101000000/trent-transparency', 'Transparency plank', 'mayatrent.example', (now() - interval '35 days')::date),
+ ('00000000-0000-4000-8000-000000000e62', 'https://quintanaforcouncil.example/mandates', 'https://web.archive.org/web/20260101000000/quintana-mandates', 'Answers to the VoteRight mandate questionnaire', 'quintanaforcouncil.example', (now() - interval '33 days')::date),
+ ('00000000-0000-4000-8000-000000000e63', 'https://okafor2026.example/contracts-response', 'https://web.archive.org/web/20260101000000/okafor-contracts', 'On the contract dashboard proposal', 'okafor2026.example', (now() - interval '30 days')::date),
+ ('00000000-0000-4000-8000-000000000e64', 'https://ramanforall.example/openbooks', 'https://web.archive.org/web/20260101000000/raman-openbooks', 'Open books commitment', 'ramanforall.example', (now() - interval '28 days')::date);
 
 INSERT INTO mandate_commitments (id, voter_mandate_id, candidacy_id, stance, statement, citation_id, recorded_at) VALUES
  ('00000000-0000-4000-8000-000000000e71', '00000000-0000-4000-8000-000000000e51', '00000000-0000-4000-8000-000000000211',

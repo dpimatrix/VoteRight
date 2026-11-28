@@ -1,6 +1,6 @@
 import { paymentVerifiedUserId, verifiedUserId } from "@/lib/anon";
 import { postArgument, postMediaArgument } from "@/lib/debates";
-import { hashContext } from "@/lib/signing";
+import { requestContextOf } from "@/lib/requestContext";
 
 export const runtime = "nodejs"; // fs + child_process (ffmpeg) below need the Node runtime, not edge
 
@@ -36,13 +36,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       file,
     });
     if (!res.ok) {
-      const status = res.error === "processing_failed" ? 500 : res.error === "rate_limited" ? 429 : 400;
+      const status =
+        res.error === "processing_failed" ? 500 : res.error === "rate_limited" ? 429 : res.error === "closed" ? 409 : res.error === "not_eligible" ? 403 : 400;
       return Response.json({ error: res.error }, { status });
     }
     return Response.json({ prompted: false, id: res.id });
   }
 
-  const b = (await request.json()) as {
+  const b = (await request.json().catch(() => ({}))) as {
     side?: string; body?: string; citationUrl?: string; citationTitle?: string; claimResponse?: string;
     signature?: string; publicKeyFingerprint?: string;
   };
@@ -61,7 +62,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       : undefined) as "marked_as_opinion" | "dismissed" | undefined,
     signature: b.signature || undefined,
     publicKeyFingerprint: b.publicKeyFingerprint || undefined,
-    contextHash: hashContext(request.headers.get("x-forwarded-for") ?? "unknown", request.headers.get("user-agent") ?? "unknown"),
+    contextHash: (requestContextOf(request).contextHash ?? undefined),
   });
+  // Typed failures are real HTTP errors now (audit M12 / mobile H2): a 200
+  // with an error buried in the body was being read by clients as success.
+  if ("error" in res && res.error) {
+    const status = res.error === "rate_limited" ? 429 : res.error === "closed" ? 409 : res.error === "not_eligible" ? 403 : 400;
+    return Response.json({ error: res.error }, { status });
+  }
+  if ("signatureInvalid" in res && res.signatureInvalid) {
+    return Response.json({ error: "signature_invalid", prompted: false, signatureInvalid: true }, { status: 422 });
+  }
   return Response.json(res);
 }

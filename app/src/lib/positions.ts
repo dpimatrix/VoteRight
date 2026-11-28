@@ -113,13 +113,18 @@ export async function createPositionFromVote(opts: {
   axisId: string;
   value: number;
   statement: string;
-}): Promise<"ok" | "invalid" | "no_vote" | "duplicate"> {
+  codedBy: string;
+}): Promise<"ok" | "invalid" | "no_vote" | "duplicate" | "not_a_position" | "axis_out_of_scope"> {
   if (!opts.statement.trim() || !Number.isInteger(opts.value) || opts.value < -2 || opts.value > 2) return "invalid";
+  // Audit M5: the axis must be one this politician's office can actually speak
+  // to. axesForCoding() existed to build the dropdown; a direct POST could
+  // still name a draft, retired or other-jurisdiction axis.
+  if (!(await axesForCoding(opts.politicianId)).some((a) => a.id === opts.axisId)) return "axis_out_of_scope";
   const client = await db().connect();
   try {
     await client.query("BEGIN");
     const vote = await client.query(
-      `SELECT bill_title, vote, voted_at, source_url FROM voting_records
+      `SELECT bill_title, vote, voted_at, voted_at::date::text AS voted_on, source_url FROM voting_records
         WHERE politician_id = $1 AND bill_external_id = $2`,
       [opts.politicianId, opts.billExternalId],
     );
@@ -128,6 +133,12 @@ export async function createPositionFromVote(opts: {
       return "no_vote";
     }
     const v = vote.rows[0];
+    // CODING-STANDARDS P3: silence and absence are never coded. Only a yea or
+    // a nay is a position.
+    if (v.vote !== "yea" && v.vote !== "nay") {
+      await client.query("ROLLBACK");
+      return "not_a_position";
+    }
     // One position per (politician, bill, axis): same official record must not
     // be coded twice onto the same axis.
     const dup = await client.query(
@@ -149,12 +160,13 @@ export async function createPositionFromVote(opts: {
       [opts.politicianId],
     );
     const publisher = jur.rows[0]?.name ? `${jur.rows[0].name} legislative record` : "Legislative record";
-    const cit = await client.query(
-      `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-       VALUES ($1, 'https://web.archive.org/web/' || $1, $2, $3, $4)
-       RETURNING id`,
-      [v.source_url, `${opts.billExternalId} · roll call · ${String(v.vote).toUpperCase()}`, publisher, v.voted_at],
-    );
+    const { insertCitation } = await import("./citations");
+    const citId = await insertCitation(client, {
+      url: v.source_url,
+      title: `${opts.billExternalId} · roll call · ${String(v.vote).toUpperCase()}`,
+      publisher,
+      publishedAt: v.voted_on, // the vote's own date, from the official record
+    });
     const topic = await client.query(`SELECT topic_id FROM topic_axes WHERE id = $1`, [opts.axisId]);
     if (topic.rowCount === 0) {
       await client.query("ROLLBACK");
@@ -163,12 +175,12 @@ export async function createPositionFromVote(opts: {
     const pos = await client.query(
       `INSERT INTO politician_positions (politician_id, topic_id, statement, source_type, citation_id, recorded_at)
        VALUES ($1, $2, $3, 'voting_record_inferred', $4, $5) RETURNING id`,
-      [opts.politicianId, topic.rows[0].topic_id, opts.statement.trim(), cit.rows[0].id, v.voted_at],
+      [opts.politicianId, topic.rows[0].topic_id, opts.statement.trim(), citId, v.voted_at],
     );
     await client.query(
-      `INSERT INTO position_codings (position_id, axis_id, value, coding_method, coder_note)
-       VALUES ($1, $2, $3, 'staff', 'Coded from recorded vote via admin vote-to-position tool')`,
-      [pos.rows[0].id, opts.axisId, opts.value],
+      `INSERT INTO position_codings (position_id, axis_id, value, coding_method, coder_note, coded_by)
+       VALUES ($1, $2, $3, 'staff', 'Coded from recorded vote via admin vote-to-position tool', $4)`,
+      [pos.rows[0].id, opts.axisId, opts.value, opts.codedBy],
     );
     await client.query("COMMIT");
     return "ok";

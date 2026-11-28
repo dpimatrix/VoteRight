@@ -38,6 +38,10 @@ export type Resolution =
       // FIPS pair already computed for routing, plus the incorporated
       // place name if there was one. null for every other "ok" resolution.
       countyNotYetSeeded: { stateFips: string; countyFips: string; placeName: string | null } | null;
+      // The geocoder's own normalized form of the address ("4 MAIN ST,
+      // ROCKVILLE, MD, 20850"). Used once, in memory, to derive a keyed hash
+      // that caps identities per household (audit H3) -- never stored.
+      matchedAddress?: string | null;
     }
   | { outcome: "outside"; method: string } // real address, wrong county — not eligible
   | { outcome: "no_match"; method: string } // geocoder couldn't find the address
@@ -52,6 +56,7 @@ interface CensusGeography {
 export interface CensusResponse {
   result?: {
     addressMatches?: {
+      matchedAddress?: string;
       geographies?: Record<string, CensusGeography[]>;
       coordinates?: { x?: number; y?: number }; // x=longitude, y=latitude
     }[];
@@ -363,7 +368,18 @@ async function jurisdictionForGeography(geo: ExtractedGeography): Promise<"outsi
     // resolveJurisdiction's caller (debates.ts verifyAddress) uses to know a
     // resident's county has no local detail yet, without ever touching their
     // raw address (state/countyFips are the only thing threaded back out).
-    return state.rowCount ? { ocdId: state.rows[0].ocd_id as string, countyNotYetSeeded: true } : "outside";
+    if (state.rowCount) return { ocdId: state.rows[0].ocd_id as string, countyNotYetSeeded: true };
+    // Audit 2026-11-28 (db M5): the five territories are seeded as one
+    // county-level row each with county_fips '000' (migration 076) and have
+    // no state-level row. A real Puerto Rico or Guam address geocodes to a
+    // municipio/village code, never '000', so both lookups above missed and
+    // every territory resident resolved to "outside". Match the territory's
+    // own row by its state code.
+    const territory = await db().query(
+      `SELECT ocd_id FROM jurisdictions WHERE level = 'county' AND state_fips = $1 AND county_fips = '000'`,
+      [geo.stateFips],
+    );
+    return territory.rowCount ? { ocdId: territory.rows[0].ocd_id as string, countyNotYetSeeded: false } : "outside";
   }
   const countyOcdId = county.rows[0].ocd_id as string;
 
@@ -510,6 +526,7 @@ export async function resolveJurisdiction(address: string): Promise<Resolution> 
       method: CENSUS_RESOLVER,
       districts,
       countyNotYetSeeded: mapped.countyNotYetSeeded ? { stateFips: geo.stateFips, countyFips: geo.countyFips, placeName: geo.placeName } : null,
+      matchedAddress: data?.result?.addressMatches?.[0]?.matchedAddress ?? null,
     };
   } catch {
     // Local dev only: the crude Rockville/Montgomery regex matcher keeps

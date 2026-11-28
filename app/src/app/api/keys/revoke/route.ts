@@ -1,6 +1,7 @@
+import { requestContextOf } from "@/lib/requestContext";
 import { currentOrNewUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
-import { hashContext, keyCurrentlyValid, lockKeyFingerprint } from "@/lib/signing";
+import { keyCurrentlyValid, lockKeyFingerprint } from "@/lib/signing";
 
 /* Revokes a compromised key (e.g. after a backup export leaked) — signatures made
    BEFORE this event remain valid/verifiable forever; the key just can't sign
@@ -24,10 +25,7 @@ export async function POST(request: Request) {
       await client.query("ROLLBACK");
       return Response.json({ error: "key not found or already retired" }, { status: 404 });
     }
-    const context = hashContext(
-      request.headers.get("x-forwarded-for") ?? "unknown",
-      request.headers.get("user-agent") ?? "unknown",
-    );
+    const context = (requestContextOf(request).contextHash ?? undefined);
     await client.query(
       `INSERT INTO user_key_events (user_id, event, public_key, public_key_fingerprint, context_hash)
        SELECT $1, 'revoked', public_key, $2, $3

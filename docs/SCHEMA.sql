@@ -522,8 +522,11 @@ CREATE TABLE integrity_flags (
     published       BOOLEAN NOT NULL DEFAULT FALSE,      -- only TRUE once dispute workflow clears it
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     resolved_at     TIMESTAMPTZ,
-    -- the publish gate is a constraint, not a comment: a flag still in dispute can never be public
-    CHECK (NOT published OR status <> 'open')
+    -- the publish gate is a constraint, not a comment: only an UPHELD flag can be
+    -- public. (Until migration 115 this read status <> 'open', which let a
+    -- 'disputed' or 'dismissed' flag be published.) A trigger below also refuses
+    -- publication with no evidence row.
+    CONSTRAINT integrity_flags_publish_gate CHECK (NOT published OR status = 'upheld')
 );
 
 -- append-only history for the single most defamation-exposed object in the schema —
@@ -535,6 +538,11 @@ CREATE TABLE integrity_flag_status_events (
     status          TEXT NOT NULL CHECK (status IN ('open','upheld','dismissed','disputed')),
     citation_id     UUID REFERENCES citations(id),
     note            TEXT,
+    -- Migration 115: the workflow step as a typed value (the reply gate used to
+    -- be a LIKE match on the note text) and the admin who recorded it.
+    event_type      TEXT CHECK (event_type IN
+                      ('note','evidence','reply_requested','reply_received','resolved')),
+    actor           TEXT,
     recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -543,6 +551,36 @@ CREATE TABLE integrity_flag_citations (
     citation_id       UUID NOT NULL REFERENCES citations(id),
     PRIMARY KEY (integrity_flag_id, citation_id)
 );
+
+-- Publish gate, part 2 (migration 115): a flag cannot be published unless at
+-- least one evidence citation is linked to it.
+CREATE FUNCTION integrity_flags_require_evidence() RETURNS trigger AS $$
+BEGIN
+  IF NEW.published AND NOT EXISTS (
+       SELECT 1 FROM integrity_flag_citations c WHERE c.integrity_flag_id = NEW.id) THEN
+    RAISE EXCEPTION 'integrity flag % cannot be published without a linked citation', NEW.id;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER integrity_flags_require_evidence_trg
+    BEFORE INSERT OR UPDATE OF published ON integrity_flags
+    FOR EACH ROW EXECUTE FUNCTION integrity_flags_require_evidence();
+
+-- ...and the evidence behind a published flag cannot be unlinked afterwards.
+CREATE FUNCTION integrity_flag_citations_keep_published() RETURNS trigger AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM integrity_flags f WHERE f.id = OLD.integrity_flag_id AND f.published)
+     AND NOT EXISTS (SELECT 1 FROM integrity_flag_citations c
+                      WHERE c.integrity_flag_id = OLD.integrity_flag_id AND c.citation_id <> OLD.citation_id) THEN
+    RAISE EXCEPTION 'cannot remove the last citation of a published integrity flag';
+  END IF;
+  RETURN OLD;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER integrity_flag_citations_keep_published_trg
+    BEFORE DELETE ON integrity_flag_citations
+    FOR EACH ROW EXECUTE FUNCTION integrity_flag_citations_keep_published();
 
 -- jurisdiction-real accountability options. Populated by hand, from actual charter/statute text.
 CREATE TABLE accountability_pathways (
@@ -583,6 +621,12 @@ CREATE TABLE accountability_campaigns (
                         ('not_applicable','not_started','gathering_signatures',
                          'submitted_to_board_of_elections','certified','on_ballot','failed_certification')),
     disclosure_text TEXT NOT NULL,                       -- auto-populated, non-editable: what this is / is not
+    -- Migration 114: nothing a resident writes about a named person is public
+    -- before review. 'pending' = author only; 'removed' = hidden from everyone.
+    moderation_status TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (moderation_status IN ('pending','approved','removed')),
+    moderated_by    TEXT,
+    moderated_at    TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (
       (target_type = 'politician' AND politician_id IS NOT NULL AND reform_title IS NULL)
@@ -597,6 +641,8 @@ CREATE TABLE accountability_campaigns (
 -- (ordinary equality, no index needed beyond the FK columns above).
 CREATE INDEX idx_accountability_campaigns_reform_title_trgm
     ON accountability_campaigns USING gin (reform_title gin_trgm_ops);
+CREATE INDEX idx_accountability_campaigns_moderation
+    ON accountability_campaigns (moderation_status);
 
 -- One support per verified user, attributed — supporting a campaign is a public
 -- act in the Section 10.2 sense (like signing a public petition or seconding a

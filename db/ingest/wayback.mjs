@@ -19,13 +19,17 @@ try {
     signal: AbortSignal.timeout(60000),
     headers: { "User-Agent": "VoteRight-civic-archiver/1.0 (see repo dpimatrix/VoteRight)" },
   });
-  // The SPN endpoint redirects to /web/<timestamp>/<url> on success.
-  const final = res.url && res.url.includes("/web/") ? res.url : `https://web.archive.org/web/${target}`;
-  console.log(final);
-  if (!res.ok) process.exitCode = 1;
+  // The SPN endpoint redirects to /web/<timestamp>/<url> on success. Only a
+  // timestamped snapshot is evidence that the page was captured (audit db M7):
+  // the timestampless form this script used to print on failure points at
+  // "the latest snapshot, if any", which may not exist and can change later.
+  if (res.ok && /^https:\/\/web\.archive\.org\/web\/\d{14}\//.test(res.url)) {
+    console.log(res.url);
+  } else {
+    console.error(`no snapshot captured (HTTP ${res.status}); leave archive_url NULL and retry`);
+    process.exitCode = 1;
+  }
 } catch (e) {
-  // Fall back to the timestampless form — resolves to the latest snapshot.
-  console.log(`https://web.archive.org/web/${target}`);
-  console.error(`save failed (${e.message}); emitted latest-snapshot form`);
+  console.error(`save failed (${e.message}); leave archive_url NULL and retry`);
   process.exitCode = 1;
 }

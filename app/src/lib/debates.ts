@@ -14,6 +14,63 @@ export const CLAIMS_ALGO = "claims-heuristic-v0.1";
 // consumed the moment the file is transcoded, independent of moderation
 // outcome. Pilot-scale starting point, easy to retune.
 const MEDIA_RATE_LIMIT_PER_DAY = 5;
+// Audit 2026-11-28 (M11): text arguments had no limit at all.
+const TEXT_ARGUMENTS_PER_THREAD_PER_DAY = 10;
+// Audit H3: one street address could verify any number of identities. A
+// household can hold several real voters, so this is a cap, not uniqueness.
+const MAX_IDENTITIES_PER_ADDRESS = 4;
+// Audit M9: transcoding is CPU-heavy on a shared VPS; never run more than two.
+const MAX_CONCURRENT_TRANSCODES = 2;
+let activeTranscodes = 0;
+
+interface Q {
+  query: (text: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
+}
+
+/** True when `jurisdictionId` is the user's residence or one of its parents
+    (city -> county -> state -> country). Same rule issueBallot and
+    supportCampaign already use; audit M12 extends it to seconding, arguing
+    and calling the question. */
+export async function residesWithin(q: Q, userId: string, jurisdictionId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    `WITH RECURSIVE up AS (
+       SELECT j.ocd_id, j.parent_ocd_id
+         FROM users u JOIN jurisdictions j ON j.ocd_id = u.residence_jurisdiction_id
+        WHERE u.id = $1
+       UNION ALL
+       SELECT j.ocd_id, j.parent_ocd_id FROM jurisdictions j JOIN up ON j.ocd_id = up.parent_ocd_id
+     )
+     SELECT EXISTS (SELECT 1 FROM up WHERE ocd_id = $2) AS ok`,
+    [userId, jurisdictionId],
+  );
+  return !!rows[0]?.ok;
+}
+
+/** Can this user take part in this thread right now? Checked INSIDE the
+    caller's transaction. Before the audit, arguments could be posted to a
+    closed thread by direct POST (only the UI hid the form). */
+async function threadGate(q: Q, threadId: string, userId: string): Promise<"ok" | "closed" | "not_eligible"> {
+  const { rows } = await q.query(
+    `SELECT ft.status, p.moderation_status, p.jurisdiction_id
+       FROM forum_threads ft JOIN issue_proposals p ON p.id = ft.proposal_id
+      WHERE ft.id = $1 FOR SHARE OF ft`,
+    [threadId],
+  );
+  if (!rows[0] || rows[0].status !== "open" || rows[0].moderation_status !== "approved") return "closed";
+  return (await residesWithin(q, userId, rows[0].jurisdiction_id)) ? "ok" : "not_eligible";
+}
+
+/** Audit H5: the UI and privacy notice promise agreement votes are deleted
+    when a debate closes. Call in the same transaction that closes the thread.
+    The per-argument totals on `arguments` are aggregates and stay. */
+export async function purgeThreadPrivateVotes(q: Q, threadId: string): Promise<void> {
+  await q.query(
+    `DELETE FROM argument_agreement_votes v USING arguments a
+      WHERE a.id = v.argument_id AND a.thread_id = $1`,
+    [threadId],
+  );
+  await q.query(`DELETE FROM call_the_question_votes WHERE thread_id = $1`, [threadId]);
+}
 
 /* ── verification tier (§9 gate; §2.6 self-attested + format-verified) ── */
 export async function userTier(userId: string): Promise<string> {
@@ -62,15 +119,31 @@ export async function verifyAddress(
   userId: string,
   address: string,
   requestContext?: { ip: string | null; contextHash: string | null },
-): Promise<"ok" | "ok_county_not_seeded" | "bad_format" | "no_match" | "outside" | "resolver_unavailable"> {
-  if (!addressLooksValid(address)) return "bad_format";
+): Promise<"ok" | "ok_county_not_seeded" | "bad_format" | "no_match" | "outside" | "resolver_unavailable" | "address_limit"> {
+  if (address.length > 300 || !addressLooksValid(address)) return "bad_format";
   const { resolveJurisdiction } = await import("./jurisdictions");
   const res = await resolveJurisdiction(address);
   if (res.outcome !== "ok") return res.outcome;
   const residence = res.jurisdiction;
+  // Keyed hash of the geocoder's normalized address -- the address itself is
+  // still never stored or logged.
+  const { keyedHash } = await import("./secrets");
+  const addressHash = keyedHash("address", (res.matchedAddress ?? address).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim());
   const client = await db().connect();
   try {
     await client.query("BEGIN");
+    // Serialize verifications of the same address so two parallel requests
+    // cannot both pass the count below.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [addressHash]);
+    const used = await client.query(
+      `SELECT count(DISTINCT user_id)::int AS n FROM verification_records
+        WHERE address_hash = $1 AND user_id <> $2 AND verified_at > now() - interval '1 year'`,
+      [addressHash, userId],
+    );
+    if (used.rows[0].n >= MAX_IDENTITIES_PER_ADDRESS) {
+      await client.query("ROLLBACK");
+      return "address_limit";
+    }
     // jurisdiction_id (migration 096): the jurisdiction THIS attestation
     // resolved to, not just whatever users.residence_jurisdiction_id ends
     // up as below -- a later re-verification overwrites that column, but
@@ -79,9 +152,9 @@ export async function verifyAddress(
     // as of any given past verified_at, independent of where the user
     // lives now.
     await client.query(
-      `INSERT INTO verification_records (user_id, method, provider_reference, expires_at, jurisdiction_id)
-       VALUES ($1, 'address_attestation', $2, now() + interval '1 year', $3)`,
-      [userId, `format-check-v0.1+${res.method}`, residence],
+      `INSERT INTO verification_records (user_id, method, provider_reference, expires_at, jurisdiction_id, address_hash)
+       VALUES ($1, 'address_attestation', $2, now() + interval '1 year', $3, $4)`,
+      [userId, `format-check-v0.1+${res.method}`, residence, addressHash],
     );
     await client.query(
       `UPDATE users SET verification_tier = 'address_verified'
@@ -147,19 +220,24 @@ export async function verifyAddress(
 }
 
 /* ── proposals ── */
-export async function listProposals() {
+/** Public list. Audit M4: only reviewed proposals are listed; an author also
+    sees their own proposal while it waits for review. */
+export async function listProposals(userId: string | null = null) {
   const { rows } = await db().query(
-    `SELECT p.id, p.title, p.status, p.second_threshold, t.name AS topic,
+    `SELECT p.id, p.title, p.status, p.second_threshold, t.name AS topic, p.moderation_status,
             (SELECT count(*)::int FROM seconds s WHERE s.proposal_id = p.id) AS seconds,
             ft.id AS thread_id, ft.closes_at::date::text AS closes,
             (SELECT count(*)::int FROM arguments a WHERE a.thread_id = ft.id AND a.moderation_status = 'approved') AS args
        FROM issue_proposals p
        JOIN topics t ON t.id = p.topic_id
        LEFT JOIN forum_threads ft ON ft.proposal_id = p.id
+      WHERE p.moderation_status = 'approved'
+         OR (p.moderation_status = 'pending' AND p.created_by_user_id = $1)
       ORDER BY (p.status = 'debating') DESC, (p.status = 'seconding') DESC, p.created_at DESC`,
+    [userId],
   );
   return rows as {
-    id: string; title: string; status: string; second_threshold: number; topic: string;
+    id: string; title: string; status: string; second_threshold: number; topic: string; moderation_status: string;
     seconds: number; thread_id: string | null; closes: string | null; args: number;
   }[];
 }
@@ -174,7 +252,11 @@ export async function createProposal(opts: {
   signature?: string;
   publicKeyFingerprint?: string;
   contextHash?: string;
-}): Promise<{ signatureInvalid: true } | { signatureInvalid: false; id: string }> {
+}): Promise<{ signatureInvalid: true } | { signatureInvalid: false; id: string } | { signatureInvalid: false; invalid: true }> {
+  const { isUuid } = await import("./validate");
+  if (!isUuid(opts.topicId) || opts.title.trim().length < 8 || opts.body.trim().length < 20) {
+    return { signatureInvalid: false, invalid: true };
+  }
   const client = await db().connect();
   try {
     await client.query("BEGIN");
@@ -234,17 +316,40 @@ export async function secondProposal(
   // to run on every second, signed or not, since signing itself is
   // unenforced and an automated Sybil client would simply omit it.
   requestContext?: { ip: string | null; contextHash: string | null },
-): Promise<{ signatureInvalid: true } | { selfSecond: true } | { signatureInvalid: false; selfSecond: false }> {
+): Promise<
+  | { signatureInvalid: true }
+  | { selfSecond: true }
+  | { notOpen: true }
+  | { notEligible: true }
+  | { signatureInvalid: false; selfSecond: false }
+> {
   const client = await db().connect();
   try {
     await client.query("BEGIN");
     // A proposal's own author can't second it — seconding is meant to signal
     // independent support from other residents, not the author re-endorsing
     // their own idea.
-    const author = await client.query(`SELECT created_by_user_id FROM issue_proposals WHERE id = $1`, [proposalId]);
+    // Locked up front (audit L5): two concurrent final seconds each used to
+    // count from their own snapshot and could both leave the proposal stuck
+    // one short of its threshold.
+    const author = await client.query(
+      `SELECT created_by_user_id, status, moderation_status, jurisdiction_id
+         FROM issue_proposals WHERE id = $1 FOR UPDATE`,
+      [proposalId],
+    );
     if (author.rows[0]?.created_by_user_id === userId) {
       await client.query("ROLLBACK");
       return { selfSecond: true };
+    }
+    // Audit M12: only a reviewed proposal that is still gathering seconds can
+    // be seconded, and only by residents of its own jurisdiction.
+    if (!author.rows[0] || author.rows[0].status !== "seconding" || author.rows[0].moderation_status !== "approved") {
+      await client.query("ROLLBACK");
+      return { notOpen: true };
+    }
+    if (!(await residesWithin(client, userId, author.rows[0].jurisdiction_id))) {
+      await client.query("ROLLBACK");
+      return { notEligible: true };
     }
     let signedActionId: string | null = null;
     if (signing) {
@@ -304,7 +409,7 @@ export async function secondProposal(
 /* ── debate detail ── */
 export async function debateDetail(proposalId: string, userId: string | null) {
   const p = await db().query(
-    `SELECT p.id, p.title, p.body, p.status, p.second_threshold, t.name AS topic,
+    `SELECT p.id, p.title, p.body, p.status, p.second_threshold, t.name AS topic, p.moderation_status,
             (p.created_by_user_id = $2) AS is_author,
             (SELECT count(*)::int FROM seconds s WHERE s.proposal_id = p.id) AS seconds,
             EXISTS (SELECT 1 FROM seconds s WHERE s.proposal_id = p.id AND s.user_id = $2) AS has_seconded,
@@ -317,7 +422,9 @@ export async function debateDetail(proposalId: string, userId: string | null) {
        FROM issue_proposals p
        JOIN topics t ON t.id = p.topic_id
        LEFT JOIN forum_threads ft ON ft.proposal_id = p.id
-      WHERE p.id = $1`,
+      WHERE p.id = $1
+        AND (p.moderation_status = 'approved'
+             OR (p.moderation_status = 'pending' AND p.created_by_user_id = $2))`,
     [proposalId, userId],
   );
   if (p.rowCount === 0) return null;
@@ -335,7 +442,7 @@ export async function debateDetail(proposalId: string, userId: string | null) {
               -- way subscriptions.ts's currentTier() does; never affects
               -- ordering, visibility, or anything about the argument itself.
               (u.subscription_tier IS NOT NULL AND u.subscription_status IN ('active', 'trialing')) AS is_supporter,
-              COALESCE((SELECT json_agg(json_build_object('publisher', c.publisher, 'title', c.title))
+              COALESCE((SELECT json_agg(json_build_object('publisher', c.publisher, 'title', c.title, 'url', c.url))
                  FROM argument_citations ac JOIN citations c ON c.id = ac.citation_id
                 WHERE ac.argument_id = a.id), '[]') AS citations,
               (SELECT v.response FROM argument_agreement_votes v WHERE v.argument_id = a.id AND v.user_id = $2) AS my_vote
@@ -403,6 +510,13 @@ export async function postArgument(opts: {
   publicKeyFingerprint?: string;
   contextHash?: string;
 }) {
+  const { httpsUrl, hostOf, isUuid } = await import("./validate");
+  if (!isUuid(opts.threadId)) return { prompted: false as const, error: "closed" as const };
+  // Audit M3: a debater's link must be a real https URL. Its label is always
+  // the link's own host -- a user-typed "title" used to be shown like the
+  // title of an official source. opts.citationTitle is ignored on purpose.
+  const cleanCitation = opts.citationUrl ? httpsUrl(opts.citationUrl) : null;
+  if (opts.citationUrl && !cleanCitation) return { prompted: false as const, error: "citation" as const };
   const claim = detectClaim(opts.body);
   if (claim && !opts.claimResponse && !opts.citationUrl) {
     return { prompted: true as const, claim };
@@ -410,6 +524,20 @@ export async function postArgument(opts: {
   const client = await db().connect();
   try {
     await client.query("BEGIN");
+    const gate = await threadGate(client, opts.threadId, opts.userId);
+    if (gate !== "ok") {
+      await client.query("ROLLBACK");
+      return { prompted: false as const, error: gate };
+    }
+    const recent = await client.query(
+      `SELECT count(*)::int AS n FROM arguments
+        WHERE user_id = $1 AND thread_id = $2 AND format = 'text' AND created_at > now() - interval '24 hours'`,
+      [opts.userId, opts.threadId],
+    );
+    if (recent.rows[0].n >= TEXT_ARGUMENTS_PER_THREAD_PER_DAY) {
+      await client.query("ROLLBACK");
+      return { prompted: false as const, error: "rate_limited" as const };
+    }
     let signedActionId: string | null = null;
     if (opts.signature && opts.publicKeyFingerprint) {
       const { recordSignedAction, canonicalArgumentPayload } = await import("./signing");
@@ -439,14 +567,9 @@ export async function postArgument(opts: {
       [opts.threadId, opts.userId, opts.side, opts.body, signedActionId],
     );
     let citationId: string | null = null;
-    if (opts.citationUrl) {
-      const cit = await client.query(
-        `INSERT INTO citations (url, archive_url, title, publisher, published_at)
-         VALUES ($1, 'https://web.archive.org/web/0/' || $1, $2, split_part(regexp_replace($1, 'https?://', ''), '/', 1), CURRENT_DATE)
-         RETURNING id`,
-        [opts.citationUrl, opts.citationTitle ?? opts.citationUrl],
-      );
-      citationId = cit.rows[0].id;
+    if (cleanCitation) {
+      const { insertCitation } = await import("./citations");
+      citationId = await insertCitation(client, { url: cleanCitation, title: cleanCitation, publisher: hostOf(cleanCitation) });
       await client.query(
         `INSERT INTO argument_citations (argument_id, citation_id) VALUES ($1, $2)`,
         [arg.rows[0].id, citationId],
@@ -492,8 +615,22 @@ export async function postMediaArgument(opts: {
   file: File;
 }): Promise<
   | { ok: true; id: string }
-  | { ok: false; error: "too_long" | "too_large" | "invalid" | "processing_failed" | "rate_limited" }
+  | { ok: false; error: "too_long" | "too_large" | "invalid" | "processing_failed" | "rate_limited" | "closed" | "not_eligible" }
 > {
+  const { isUuid } = await import("./validate");
+  if (!isUuid(opts.threadId)) return { ok: false, error: "closed" };
+  // Audit M9, in order of cost: (1) the thread must exist, be open and be the
+  // user's own jurisdiction BEFORE any transcoding -- a request for a random
+  // or closed thread used to run ffmpeg for up to two minutes and only then
+  // fail; (2) attempts are counted, not just finished posts, so parallel or
+  // failing uploads cannot slip under the daily limit; (3) at most two
+  // transcodes run at once.
+  const gate = await threadGate(db(), opts.threadId, opts.userId);
+  if (gate !== "ok") return { ok: false, error: gate };
+  const { allow, DAY } = await import("./rateLimit");
+  if (!allow(`media-attempt:u:${opts.userId}`, MEDIA_RATE_LIMIT_PER_DAY * 2, DAY)) {
+    return { ok: false, error: "rate_limited" };
+  }
   // Checked BEFORE any file I/O or ffmpeg work -- a rate-limited user's
   // request should cost nothing, not write to disk and transcode first.
   const limit = await db().query(
@@ -508,6 +645,8 @@ export async function postMediaArgument(opts: {
   const { saveMediaUpload, deleteMediaFile, MediaTooLongError, MediaTooLargeError, MediaInvalidError } =
     await import("./media");
   let saved: Awaited<ReturnType<typeof saveMediaUpload>>;
+  if (activeTranscodes >= MAX_CONCURRENT_TRANSCODES) return { ok: false, error: "rate_limited" };
+  activeTranscodes++;
   try {
     saved = await saveMediaUpload(opts.file, opts.format);
   } catch (e) {
@@ -515,6 +654,8 @@ export async function postMediaArgument(opts: {
     if (e instanceof MediaTooLargeError) return { ok: false, error: "too_large" };
     if (e instanceof MediaInvalidError) return { ok: false, error: "invalid" };
     return { ok: false, error: "processing_failed" };
+  } finally {
+    activeTranscodes--;
   }
   try {
     if (opts.format === "video") {
@@ -681,6 +822,10 @@ export async function ctqVote(threadId: string, userId: string, requestContext?:
       await client.query("ROLLBACK");
       return { ok: false as const };
     }
+    if ((await threadGate(client, threadId, userId)) !== "ok") {
+      await client.query("ROLLBACK");
+      return { ok: false as const };
+    }
     await client.query(
       `INSERT INTO call_the_question_votes (thread_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [threadId, userId],
@@ -703,7 +848,8 @@ export async function ctqVote(threadId: string, userId: string, requestContext?:
         [threadId],
       );
       proposalId = prop.rows[0].proposal_id as string;
-      await client.query(`UPDATE issue_proposals SET status = 'referendum' WHERE id = $1`, [proposalId]);
+      await client.query(`UPDATE issue_proposals SET status = 'referendum' WHERE id = $1 AND status = 'debating'`, [proposalId]);
+      await purgeThreadPrivateVotes(client, threadId);
       closed = true;
     }
     await client.query("COMMIT");
@@ -805,6 +951,9 @@ export async function forceCloseThread(
   adminUsername: string,
   reason: string,
 ): Promise<{ ok: true } | { ok: false }> {
+  // Read before the transaction: "active" is partly defined by agreement
+  // votes, which the close below deletes (audit H5).
+  const activeBefore = await activeParticipantIds(threadId);
   const client = await db().connect();
   let proposalId: string | null = null;
   try {
@@ -822,7 +971,8 @@ export async function forceCloseThread(
         WHERE id = $1`,
       [threadId, adminUsername, reason.trim().slice(0, 1000)],
     );
-    await client.query(`UPDATE issue_proposals SET status = 'referendum' WHERE id = $1`, [proposalId]);
+    await client.query(`UPDATE issue_proposals SET status = 'referendum' WHERE id = $1 AND status = 'debating'`, [proposalId]);
+    await purgeThreadPrivateVotes(client, threadId);
     await client.query("COMMIT");
   } catch (e) {
     await client.query("ROLLBACK");
@@ -837,10 +987,8 @@ export async function forceCloseThread(
   // participant themselves (they may have only read the thread, never
   // argued or voted in it), but they specifically asked for this outcome
   // and should hear it happened.
-  const [activeIds, reporterRows] = await Promise.all([
-    activeParticipantIds(threadId),
-    db().query(`SELECT user_id FROM thread_reports WHERE thread_id = $1`, [threadId]),
-  ]);
+  const activeIds = activeBefore;
+  const reporterRows = await db().query(`SELECT user_id FROM thread_reports WHERE thread_id = $1`, [threadId]);
   const { notifyUsers } = await import("./notifications");
   await notifyUsers(
     [...activeIds, ...reporterRows.rows.map((r) => r.user_id as string)],
@@ -857,7 +1005,10 @@ export async function moderationQueue() {
             a.created_at::date::text AS date, COALESCE(u.display_name, 'Resident') AS display_name,
             p.title AS proposal,
             (SELECT cf.author_response FROM argument_claim_flags cf WHERE cf.argument_id = a.id LIMIT 1) AS claim_response,
-            (SELECT cf.claim_text FROM argument_claim_flags cf WHERE cf.argument_id = a.id LIMIT 1) AS claim_text
+            (SELECT cf.claim_text FROM argument_claim_flags cf WHERE cf.argument_id = a.id LIMIT 1) AS claim_text,
+            -- Audit M3: the moderator must see the link the reader will see.
+            COALESCE((SELECT json_agg(c.url) FROM argument_citations ac JOIN citations c ON c.id = ac.citation_id
+                       WHERE ac.argument_id = a.id), '[]') AS citation_urls
        FROM arguments a
        JOIN users u ON u.id = a.user_id
        JOIN forum_threads ft ON ft.id = a.thread_id
@@ -869,10 +1020,69 @@ export async function moderationQueue() {
     id: string; side: string; body_text: string | null; format: string;
     audio_url: string | null; video_url: string | null;
     date: string; display_name: string;
-    proposal: string; claim_response: string | null; claim_text: string | null;
+    proposal: string; claim_response: string | null; claim_text: string | null; citation_urls: string[];
   }[];
 }
 
-export async function moderate(argumentId: string, decision: "approved" | "removed") {
-  await db().query(`UPDATE arguments SET moderation_status = $2 WHERE id = $1`, [argumentId, decision]);
+export async function moderate(argumentId: string, decision: "approved" | "removed", adminUsername: string) {
+  await db().query(
+    `UPDATE arguments SET moderation_status = $2, moderated_by = $3, moderated_at = now() WHERE id = $1`,
+    [argumentId, decision, adminUsername],
+  );
+}
+
+/* ── proposal moderation (audit M4) ── */
+export async function proposalModerationQueue() {
+  const { rows } = await db().query(
+    `SELECT p.id, p.title, p.body, p.status, p.moderation_status, p.created_at::date::text AS date,
+            t.name AS topic, j.name AS jurisdiction, COALESCE(u.display_name, 'Resident') AS display_name
+       FROM issue_proposals p
+       JOIN topics t ON t.id = p.topic_id
+       JOIN jurisdictions j ON j.ocd_id = p.jurisdiction_id
+       JOIN users u ON u.id = p.created_by_user_id
+      WHERE p.moderation_status = 'pending'
+         OR (p.moderation_status = 'approved' AND p.status IN ('seconding', 'debating'))
+      ORDER BY (p.moderation_status = 'pending') DESC, p.created_at DESC`,
+  );
+  return rows as {
+    id: string; title: string; body: string; status: string; moderation_status: string; date: string;
+    topic: string; jurisdiction: string; display_name: string;
+  }[];
+}
+
+/** Approve a proposal, or remove it. Removing hides it everywhere, marks it
+    'rejected' and closes its thread if one is open -- without advancing it to
+    a referendum. */
+export async function moderateProposal(
+  proposalId: string,
+  decision: "approved" | "removed",
+  adminUsername: string,
+): Promise<void> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE issue_proposals
+          SET moderation_status = $2, moderated_by = $3, moderated_at = now(),
+              status = CASE WHEN $2 = 'removed' THEN 'rejected' ELSE status END
+        WHERE id = $1`,
+      [proposalId, decision, adminUsername],
+    );
+    if (decision === "removed") {
+      const th = await client.query(
+        `UPDATE forum_threads
+            SET status = 'closed', closed_early = TRUE, closed_early_at = now(),
+                closed_by_admin = $2, closed_reason = 'Proposal removed by a moderator.'
+          WHERE proposal_id = $1 AND status = 'open' RETURNING id`,
+        [proposalId, adminUsername],
+      );
+      for (const r of th.rows) await purgeThreadPrivateVotes(client, r.id as string);
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
 }

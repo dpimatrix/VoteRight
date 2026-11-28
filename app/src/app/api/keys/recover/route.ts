@@ -1,9 +1,9 @@
+import { requestContextOf } from "@/lib/requestContext";
 import { adoptIdentity, currentOrNewUserId } from "@/lib/anon";
 import { db } from "@/lib/db";
 import {
   canonicalKeyProofPayload,
   fingerprint as fingerprintOf,
-  hashContext,
   lockKeyFingerprint,
   ownerOfValidKey,
   verifySignature,
@@ -55,10 +55,7 @@ export async function POST(request: Request) {
   if (!verifySignature(canonicalKeyProofPayload({ userId: currentUserId, fingerprint: fp }), proofSignature, publicKey)) {
     return Response.json({ error: "proof of key possession failed to verify" }, { status: 400 });
   }
-  const context = hashContext(
-    request.headers.get("x-forwarded-for") ?? "unknown",
-    request.headers.get("user-agent") ?? "unknown",
-  );
+  const context = (requestContextOf(request).contextHash ?? undefined);
 
   const client = await db().connect();
   let ownerId: string | null;
