@@ -18,7 +18,7 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "VoteRight uses the camera to record a video debate argument, and to scan your payment card if you choose to during payment verification."
       },
-      "buildNumber": "14"
+      "buildNumber": "15"
     },
     "android": {
       "adaptiveIcon": {
@@ -29,7 +29,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.dpimatrix.voteright.mobile",
-      "versionCode": 11,
+      "versionCode": 12,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
       ]
