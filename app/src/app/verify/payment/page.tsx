@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { BackupPrompt } from "@/components/BackupPrompt";
 import { DonationTiles } from "@/components/DonationTiles";
 import { PaymentCheckout } from "@/components/PaymentCheckout";
@@ -24,6 +25,9 @@ export default async function PaymentVerifyPage({
     <>
       <SiteHeader lang={lang} path="/verify/payment" />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/me?lang=${lang}`}>← {d.nav_me}</Link>
+        </p>
         <div className="pagetitle">{d.pay_h}</div>
         <p style={{ fontSize: "0.92rem" }}>{d.pay_p}</p>
 

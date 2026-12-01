@@ -23,6 +23,9 @@ export default async function NotificationsPage({
     <>
       <SiteHeader lang={lang} path="/notifications" />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/me?lang=${lang}`}>← {d.nav_me}</Link>
+        </p>
         <div className="pagetitle">{d.notif_h}</div>
 
         <div className="card">

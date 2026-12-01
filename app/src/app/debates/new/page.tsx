@@ -29,6 +29,9 @@ export default async function NewProposalPage({
     <>
       <SiteHeader lang={lang} path="/debates/new" />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/debates?lang=${lang}`}>← {d.deb_h}</Link>
+        </p>
         <div className="pagetitle">{d.deb_new}</div>
         {tier !== "payment_verified" ? (
           <Link className="btn secondary" href={verifyHref}>{tier === "unverified" ? d.verify_need : d.pay_need}</Link>

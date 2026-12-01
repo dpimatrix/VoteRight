@@ -11,7 +11,7 @@ const ICONS = {
       <path d="M9 21v-7h6v7" />
     </svg>
   ),
-  prios: (
+  issues: (
     <svg viewBox="0 0 24 24" aria-hidden>
       <path d="M4 7h16M4 12h16M4 17h16" />
       <circle cx="9" cy="7" r="2.2" fill="var(--surface)" />
@@ -19,57 +19,62 @@ const ICONS = {
       <circle cx="7" cy="17" r="2.2" fill="var(--surface)" />
     </svg>
   ),
-  matches: (
-    <svg viewBox="0 0 24 24" aria-hidden>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M8 12.5l2.6 2.6L16 9.5" />
-    </svg>
-  ),
-  debates: (
+  community: (
     <svg viewBox="0 0 24 24" aria-hidden>
       <path d="M4 5h16v11H9l-5 4z" />
       <path d="M8 9h8M8 12.5h5" />
     </svg>
   ),
-  mandates: (
+  me: (
     <svg viewBox="0 0 24 24" aria-hidden>
-      <rect x="4" y="8" width="16" height="12" rx="1.5" />
-      <path d="M9.5 8V5.5h5V8M10 13.5l1.8 1.8 3.2-3.2" />
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
     </svg>
   ),
 };
 
+const starts = (p: string, ...roots: string[]) => roots.some((r) => p === r || p.startsWith(r + "/"));
+
+/* Main menu. Four places, grouped by purpose (2026-12-01 redesign, was five):
+     My ballot  - seats, matches, compare, candidate pages
+     Issues     - the visitor's own priorities
+     Community  - debates, referenda and mandates, accountability
+     Me         - address, verification, notifications, support, privacy
+   Every public page belongs to exactly one of them, so the highlighted item
+   always says where the visitor is. On a wide screen the same menu is drawn
+   in the top bar (see .bottomnav in globals.css). */
 export function BottomNav() {
   const pathname = usePathname();
   const params = useSearchParams();
   const lang = langFrom(params.get("lang") ?? undefined);
   const d = t(lang);
+  // The admin console has its own navigation.
+  if (starts(pathname, "/admin")) return null;
   const items = [
-    { href: `/?lang=${lang}`, label: d.nav_ballot, icon: ICONS.ballot, match: (p: string) => p === "/" },
-    { href: `/priorities?lang=${lang}`, label: d.nav_prios, icon: ICONS.prios, match: (p: string) => p.startsWith("/priorities") },
     {
-      href: `/matches?lang=${lang}`,
-      label: d.nav_matches,
-      icon: ICONS.matches,
-      match: (p: string) => p.startsWith("/matches") || p.startsWith("/candidates"),
+      href: `/?lang=${lang}`,
+      label: d.nav_myballot,
+      icon: ICONS.ballot,
+      on: pathname === "/" || starts(pathname, "/matches", "/candidates", "/compare"),
     },
+    { href: `/priorities?lang=${lang}`, label: d.nav_issues, icon: ICONS.issues, on: starts(pathname, "/priorities") },
     {
       href: `/debates?lang=${lang}`,
-      label: d.nav_debates,
-      icon: ICONS.debates,
-      match: (p: string) => p.startsWith("/debates") || p.startsWith("/verify"),
+      label: d.nav_community,
+      icon: ICONS.community,
+      on: starts(pathname, "/debates", "/mandates", "/referenda", "/accountability"),
     },
     {
-      href: `/mandates?lang=${lang}`,
-      label: d.nav_mandates,
-      icon: ICONS.mandates,
-      match: (p: string) => p.startsWith("/mandates") || p.startsWith("/referenda") || p.startsWith("/accountability"),
+      href: `/me?lang=${lang}`,
+      label: d.nav_me,
+      icon: ICONS.me,
+      on: starts(pathname, "/me", "/verify", "/notifications", "/subscribe", "/privacy"),
     },
   ];
   return (
-    <nav className="bottomnav" aria-label="Main">
+    <nav className="bottomnav" aria-label={d.nav_label}>
       {items.map((it) => (
-        <Link key={it.label} href={it.href} className={it.match(pathname) ? "active" : ""}>
+        <Link key={it.label} href={it.href} className={it.on ? "active" : ""} aria-current={it.on ? "page" : undefined}>
           {it.icon}
           {it.label}
         </Link>

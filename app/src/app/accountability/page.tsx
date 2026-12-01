@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PoliticianCampaignFields } from "@/components/PoliticianCampaignFields";
 import { ReformTitleField } from "@/components/ReformTitleField";
+import { CommunityTabs } from "@/components/CommunityTabs";
 import { SiteHeader } from "@/components/SiteHeader";
 import { creatableTargets, listCampaigns } from "@/lib/accountability";
 import { currentUserId } from "@/lib/anon";
@@ -37,6 +38,7 @@ export default async function AccountabilityPage({
     <>
       <SiteHeader lang={lang} path="/accountability" />
       <div className="pagepad">
+        <CommunityTabs lang={lang} d={d} active="accountability" />
         <div className="pagetitle">{d.acct_h}</div>
         <p className="sub">{d.acct_sub}</p>
         <div className="disclosure">

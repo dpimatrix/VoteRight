@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { BallotSeats } from "@/components/BallotSeats";
 import { MatchResultsList } from "@/components/MatchResultsList";
 import { SiteHeader } from "@/components/SiteHeader";
+import { StepStrip } from "@/components/StepStrip";
 import { currentUserId } from "@/lib/anon";
+import { loadBallotView } from "@/lib/ballotView";
 import { langFrom, t, tf } from "@/lib/i18n";
 import { ownRaceIds } from "@/lib/jurisdictions";
 import { matchesForRace, toPublicResults } from "@/lib/matches";
@@ -31,14 +34,30 @@ export default async function MatchesPage({
 
   const data = userId && raceId ? await matchesForRace(raceId, userId) : null;
   const hasPriorities = (data?.priorities.length ?? 0) >= 3;
+  // The visitor's seat list, drawn beside the results on a wide screen only
+  // (hidden by CSS on a phone, where the home page is the list).
+  const view = await loadBallotView(userId);
+  const showSide = view.offices.length > 0;
 
   return (
     <>
       <SiteHeader lang={lang} path={`/matches?race=${raceId ?? ""}`} />
-      <div className="pagepad">
-        <div className="pagetitle">{d.matches_h}</div>
+      <div className={showSide ? "pagepad wide twopane" : "pagepad"}>
+        {showSide && (
+          <aside className="pane-side" aria-label={view.visited ? d.seats_h_visit : d.seats_h}>
+            <h2 className="grouph">{view.visited ? d.seats_h_visit : d.seats_h}</h2>
+            <BallotSeats offices={view.offices} jurisdictions={view.jurisdictions} lang={lang} d={d} activeRaceId={raceId ?? null} />
+          </aside>
+        )}
+        <div className="pane-main">
+        <p className="backline">
+          <Link href={`/?lang=${lang}`}>← {d.nav_myballot}</Link>
+          {race ? ` › ${race.title}` : ""}
+        </p>
+        <StepStrip lang={lang} d={d} residenceName={view.residence ? view.residence.name : null} hasPriorities={hasPriorities} matchesHref={null} compact />
+        <h1 className="pagetitle">{d.matches_h}</h1>
         <p className="sub">{d.matches_p}</p>
-        <div className="seg">
+        <div className="seg racepick">
           {allRaces.map((r) => (
             <Link
               key={r.id}
@@ -82,6 +101,7 @@ export default async function MatchesPage({
             raceId={raceId!}
           />
         )}
+        </div>
       </div>
     </>
   );

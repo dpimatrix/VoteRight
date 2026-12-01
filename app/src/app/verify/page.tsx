@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { AddressForm } from "@/components/AddressForm";
 import { SiteHeader } from "@/components/SiteHeader";
 import { currentUserId } from "@/lib/anon";
@@ -26,6 +27,9 @@ export default async function VerifyPage({
     <>
       <SiteHeader lang={lang} path="/verify" />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/me?lang=${lang}`}>← {d.nav_me}</Link>
+        </p>
         <div className="pagetitle">{d.verify_h}</div>
         <p className="sub">{d.verify_p}</p>
         {alreadyVerified ? (

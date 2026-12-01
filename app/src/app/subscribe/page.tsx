@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { cookies } from "next/headers";
 import { SiteHeader } from "@/components/SiteHeader";
 import { currentUserId } from "@/lib/anon";
@@ -24,6 +25,9 @@ export default async function SubscribePage({
     <>
       <SiteHeader lang={lang} path="/subscribe" />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/me?lang=${lang}`}>← {d.nav_me}</Link>
+        </p>
         <div className="pagetitle">{d.sub_h}</div>
         <p style={{ fontSize: "0.92rem" }}>{d.sub_p}</p>
         {sp.error === "not_configured" && <p className="nopos">{d.sub_not_configured}</p>}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CommunityTabs } from "@/components/CommunityTabs";
 import { SiteHeader } from "@/components/SiteHeader";
 import { currentUserId } from "@/lib/anon";
 import { langFrom, t } from "@/lib/i18n";
@@ -27,6 +28,7 @@ export default async function MandatesPage({
     <>
       <SiteHeader lang={lang} path="/mandates" />
       <div className="pagepad">
+        <CommunityTabs lang={lang} d={d} active="mandates" />
         <div className="pagetitle">{d.man_h}</div>
         <div className="disclosure">
           <span className="tag">{lang === "es" ? "Consultivo" : "Advisory"}</span>

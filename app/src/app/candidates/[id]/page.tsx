@@ -87,6 +87,9 @@ export default async function CandidatePage({
     <>
       <SiteHeader lang={lang} path={`/candidates/${id}`} />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/matches?lang=${lang}`}>{d.compare_back}</Link>
+        </p>
       <div className="row1" style={{ alignItems: "center", marginTop: "0.9rem" }}>
         <PolAvatar name={profile.full_name} photoUrl={profile.photo_url} size={56} />
         <span className="cname serif" style={{ fontSize: "1.4rem" }}>

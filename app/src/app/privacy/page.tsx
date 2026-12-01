@@ -416,6 +416,9 @@ export default async function PrivacyPage({
     <>
       <SiteHeader lang={lang} path="/privacy" />
       <div className="pagepad">
+        <p className="backline">
+          <Link href={`/me?lang=${lang}`}>← {d.nav_me}</Link>
+        </p>
         <div className="pagetitle">{d.priv_h}</div>
         {sp.recovered === "1" && <p className="pill kept">{d.key_import_recovered_ok}</p>}
         {lang === "es" ? <SpanishNotice lang={lang} /> : <EnglishNotice lang={lang} />}

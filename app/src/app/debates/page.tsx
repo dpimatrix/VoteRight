@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Chev } from "@/components/Chev";
+import { CommunityTabs } from "@/components/CommunityTabs";
 import { SiteHeader } from "@/components/SiteHeader";
 import { currentUserId } from "@/lib/anon";
 import { listProposals, userTier } from "@/lib/debates";
@@ -31,6 +32,7 @@ export default async function DebatesPage({
     <>
       <SiteHeader lang={lang} path="/debates" />
       <div className="pagepad">
+        <CommunityTabs lang={lang} d={d} active="debates" />
         <div className="pagetitle">{d.deb_h}</div>
         <p className="sub">{d.deb_p}</p>
         <div className="disclosure">
