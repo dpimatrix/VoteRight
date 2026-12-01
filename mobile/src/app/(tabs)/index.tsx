@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { StepStrip } from '@/components/StepStrip';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -76,7 +78,6 @@ interface BallotResponse {
 }
 
 export default function BallotScreen() {
-  const router = useRouter();
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const { lang } = useLanguagePreference();
@@ -84,6 +85,10 @@ export default function BallotScreen() {
   const [data, setData] = useState<BallotResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showPicker, setShowPicker] = useState(false);
+  // Three or more priorities is the bar the server uses before it shows matches.
+  const [hasPriorities, setHasPriorities] = useState(false);
+  // Which seat groups are unfolded (2026-12-01: a long ballot starts folded).
+  const [open, setOpen] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -92,6 +97,13 @@ export default function BallotScreen() {
       const visitId = await AsyncStorage.getItem(VISIT_KEY);
       const res = await get<BallotResponse>(`/api/ballot${visitId ? `?visit=${encodeURIComponent(visitId)}` : ''}`);
       setData(res);
+      // For step 2 of the strip only; a failure here must not hide the ballot.
+      try {
+        const p = await get<{ priorities: unknown[] }>('/api/priorities');
+        setHasPriorities((p.priorities?.length ?? 0) >= 3);
+      } catch {
+        setHasPriorities(false);
+      }
     } catch (e) {
       console.error('Ballot load failed:', e);
       setError(d.ballot_load_error);
@@ -121,46 +133,25 @@ export default function BallotScreen() {
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.titleRow}>
-          <ThemedText type="title" style={styles.title}>
-            {d.ballot_title}
-          </ThemedText>
-          <Pressable
-            onPress={() => router.push('/settings')}
-            style={[styles.settingsBtn, { backgroundColor: colors.backgroundElement }]}
-          >
-            <ThemedText type="smallBold">⚙</ThemedText>
-          </Pressable>
-        </View>
+        <ThemedText type="title" style={styles.title}>
+          {d.ballot_title}
+        </ThemedText>
         {!data && !error && <ActivityIndicator style={styles.spinner} />}
         {error && <ThemedText type="small">{error}</ThemedText>}
 
-        {data?.residenceId && data.residenceName && (
-          <Pressable
-            onPress={() =>
-              router.push({
-                pathname: '/verify',
-                params: { currentResidence: data.residenceName ?? '' },
-              })
+        {/* Replaces the old "Verified as ..." line and the "verify your address"
+            box: step 1 of the strip shows the same thing in both cases. */}
+        {data && (
+          <StepStrip
+            d={d}
+            residenceName={data.residenceId ? data.residenceName : null}
+            verifiedSince={
+              data.residenceVerifiedAt
+                ? new Date(data.residenceVerifiedAt).toLocaleDateString(lang === 'es' ? 'es' : 'en-US')
+                : null
             }
-          >
-            <ThemedText type="small" themeColor="textSecondary">
-              {d.verified_as} {data.residenceName}
-              {data.residenceVerifiedAt
-                ? ` (${d.verify_since} ${new Date(data.residenceVerifiedAt).toLocaleDateString(lang === 'es' ? 'es' : 'en-US')})`
-                : ''}{' '}
-              · <ThemedText type="linkPrimary">{d.change_address}</ThemedText>
-            </ThemedText>
-          </Pressable>
-        )}
-
-        {data && !data.jurisdictionId && (
-          <View style={[styles.visitBanner, { borderColor: colors.evidence }]}>
-            <ThemedText type="small">{d.no_residence_note}</ThemedText>
-            <Pressable onPress={() => router.push('/verify')}>
-              <ThemedText type="linkPrimary">{d.verify_address_btn}</ThemedText>
-            </Pressable>
-          </View>
+            hasPriorities={hasPriorities}
+          />
         )}
 
         {data?.visiting && (
@@ -174,12 +165,30 @@ export default function BallotScreen() {
 
         {data?.jurisdictions.map((j) => {
           const rows = data.offices.filter((o) => o.jurisdiction_id === j.id);
+          const isOpen = open[j.id] ?? data.jurisdictions.length === 1;
           return (
             <View key={j.id} style={styles.section}>
-              <ThemedText type="smallBold" style={styles.groupHeading}>
-                {j.name}
-              </ThemedText>
-              {rows.map((o) => {
+              <Pressable
+                onPress={() => setOpen((cur) => ({ ...cur, [j.id]: !isOpen }))}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isOpen }}
+                style={[styles.groupRow, { backgroundColor: colors.backgroundSelected }]}
+              >
+                <ThemedText type="smallBold" style={styles.groupName}>
+                  {j.name}
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {rows.length === 1 ? d.seat_one : tf(d.seat_many, { n: rows.length })}
+                </ThemedText>
+                <SymbolView
+                  name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                  size={14}
+                  weight="bold"
+                  tintColor={colors.textSecondary}
+                  style={{ transform: [{ rotate: isOpen ? '-90deg' : '90deg' }] }}
+                />
+              </Pressable>
+              {isOpen && rows.map((o) => {
                 // Same real bug fix as web (2026-08-14, widened same day --
                 // see jurisdictions.ts's StackedOffice for the full story):
                 // an untracked non-municipal seat used to always read as
@@ -309,13 +318,20 @@ export default function BallotScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   content: { padding: Spacing.four, gap: Spacing.three },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { marginBottom: Spacing.two },
-  settingsBtn: { borderRadius: Spacing.four, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   spinner: { marginTop: Spacing.five },
   visitBanner: { borderWidth: 1, borderRadius: Spacing.two, padding: Spacing.three, gap: Spacing.two },
   section: { gap: Spacing.two },
-  groupHeading: { marginTop: Spacing.two },
+  groupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    minHeight: 48,
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.three,
+  },
+  groupName: { flex: 1 },
   seatRow: {
     flexDirection: 'row',
     alignItems: 'center',

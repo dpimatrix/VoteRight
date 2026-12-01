@@ -46,6 +46,10 @@ function RootLayoutNav() {
           makes iOS match. JS-only option, no native rebuild needed. */}
       <Stack screenOptions={{ headerShown: false, headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="(tabs)" />
+        {/* Matches and Mandates left the tab bar in the 2026-12-01 navigation
+            redesign (four tabs); their addresses, /explore and /mandates, are unchanged. */}
+        <Stack.Screen name="explore" options={{ headerShown: true, title: d.matches_title }} />
+        <Stack.Screen name="mandates/index" options={{ headerShown: true, title: d.com_tab_mandates }} />
         <Stack.Screen name="candidates/[id]" options={{ headerShown: true, title: d.title_candidate }} />
         <Stack.Screen name="debates/[id]" options={{ headerShown: true, title: d.title_debate }} />
         <Stack.Screen name="debates/new" options={{ headerShown: true, title: d.title_propose }} />

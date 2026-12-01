@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'reac
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AdvisoryDisclosure } from '@/components/AdvisoryDisclosure';
+import { CommunitySwitch } from '@/components/CommunitySwitch';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { ensureSession, get, hasSession } from '@/services/api';
@@ -85,8 +86,9 @@ export default function MandatesScreen() {
   const below = mandates?.filter((m) => m.overlay_status === 'below_threshold_unpublished') ?? [];
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['bottom', 'left', 'right']}>
       <ScrollView contentContainerStyle={styles.content}>
+        <CommunitySwitch active="mandates" />
         <ThemedText type="title" style={styles.title}>
           {d.mandates_title}
         </ThemedText>

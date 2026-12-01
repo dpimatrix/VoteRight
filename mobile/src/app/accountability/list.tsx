@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen';
+import { CommunitySwitch } from '@/components/CommunitySwitch';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { ensureSession, errorCode, get, hasSession, post } from '@/services/api';
@@ -220,6 +221,7 @@ export default function AccountabilityScreen() {
 
   return (
     <KeyboardAwareScreen backgroundColor={colors.background} contentContainerStyle={styles.content}>
+      <CommunitySwitch active="accountability" />
       <ThemedText type="title" style={styles.title}>
         {d.accountability_title}
       </ThemedText>
